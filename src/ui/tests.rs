@@ -38,6 +38,12 @@ fn first_launch_allows_collection_use_without_a_game_file() {
     frame(&mut app, &ctx, vec![]);
     assert!(app.regions.is_empty() && app.dialog.is_none() && !app.file_changed);
     assert!(app.vault.path.is_none());
+    click(&mut app, &ctx, 650., 42.);
+    assert!(app.utility.is_some());
+    click(&mut app, &ctx, 455., 136.);
+    click(&mut app, &ctx, 915., 133.);
+    click(&mut app, &ctx, 465., 543.);
+    assert!(app.dialog.is_none() && !app.vault.backups().exists());
 
     let backup = dir.path().join("archive.txt");
     fs::write(
@@ -57,6 +63,59 @@ fn first_launch_allows_collection_use_without_a_game_file() {
     assert!(app.vault.path.is_none());
     click(&mut app, &ctx, 400., 621.);
     assert!(matches!(app.dialog, Some(Dialog::Settings)));
+}
+
+#[test]
+fn utility_selects_a_previous_backup_and_confirms_before_restoring() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("GameUserSettings.ini");
+    let mark = r#"SavedMinimapMarks=(Name="Base",Location=(X=0,Y=0,Z=0),MapName="Custom_WP")"#;
+    let old = format!("{mark}\r\n{}\r\n", mark.replace("Custom", "Other"));
+    let new = mark.replace("Base", "Cave");
+    fs::write(&path, &old).unwrap();
+    let mut vault = Vault::open(dir.path().into()).unwrap();
+    vault.choose(path.clone()).unwrap();
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, vault);
+    app.query = "filter out all results".into();
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, 650., 42.);
+    click(&mut app, &ctx, 455., 136.);
+    click(&mut app, &ctx, 915., 133.);
+    let history = crate::backup::history(&app.vault.backups()).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].kind, crate::backup::Kind::Settings);
+    assert_eq!(history[1].count, 2);
+    fs::write(&path, &new).unwrap();
+    app.reload();
+    click(&mut app, &ctx, 455., 136.);
+    click(&mut app, &ctx, 162., 261.);
+    app.reload();
+    click(&mut app, &ctx, 465., 543.);
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Restore(b, RestoreMode::Merge)) if b.path == history[1].path)
+    );
+    click(&mut app, &ctx, 80., 120.);
+    assert!(app.dialog.is_none());
+    click(&mut app, &ctx, 213., 543.);
+    click(&mut app, &ctx, 465., 543.);
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Restore(b, RestoreMode::Overwrite)) if b.path == history[1].path)
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), new);
+    frame(&mut app, &ctx, vec![]);
+    let popup = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
+    click(&mut app, &ctx, popup.right() - 70., popup.bottom() - 40.);
+    assert!(app.dialog.is_none() && app.utility.is_none());
+    assert_eq!(app.tab, Tab::Current);
+    assert_eq!(app.regions.len(), 2);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
+    click(&mut app, &ctx, 650., 42.);
+    click(&mut app, &ctx, 683., 420.);
+    assert!(app.utility.is_none());
+    assert_eq!(app.tab, Tab::Collected);
+    assert_eq!(app.vault.marks(Tab::Collected)[0].raw, new);
+    assert_eq!(fs::read_to_string(&path).unwrap(), old);
 }
 
 #[test]

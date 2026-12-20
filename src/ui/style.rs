@@ -18,6 +18,8 @@ pub const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
 
 pub const SEARCH: &str = "\u{E721}";
 pub const GEAR: &str = "\u{E713}";
+pub const TOOLS: &str = "\u{E90F}";
+pub const SAVE: &str = "\u{E74E}";
 pub const IMPORT: &str = "\u{E896}";
 pub const EXPORT: &str = "\u{E898}";
 pub const RELOAD: &str = "\u{E72C}";
@@ -150,6 +152,11 @@ pub enum Kind {
     Selected,
     Danger,
     Disabled,
+}
+impl Kind {
+    pub fn enabled(self, enabled: bool) -> Self {
+        if enabled { self } else { Self::Disabled }
+    }
 }
 pub fn button(ui: &mut Ui, r: Rect, id: &str, icon: &str, label: &str, kind: Kind) -> Response {
     let res = if kind == Kind::Disabled {

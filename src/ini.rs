@@ -1,13 +1,16 @@
-use crate::mark::{Mark, is_mark};
+use crate::{
+    backup,
+    mark::{Mark, is_mark},
+};
 use anyhow::{Context, Result, ensure};
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tempfile::{Builder, NamedTempFile};
+use tempfile::NamedTempFile;
 
 pub const GAME_SECTION: &str = "[/Script/ShooterGame.ShooterGameUserSettings]";
-const MAX_SIZE: u64 = 64 * 1024 * 1024;
+pub const MAX_SIZE: u64 = 64 * 1024 * 1024;
 
 #[derive(Clone, Copy, Default)]
 enum Encoding {
@@ -219,22 +222,15 @@ impl Document {
         temp.write_all(&updated.bytes)?;
         temp.as_file().sync_all()?;
 
-        fs::create_dir_all(backups)?;
-        let prefix = chrono::Local::now()
-            .format("GameUserSettings-%Y%m%d-%H%M%S-")
-            .to_string();
-        let mut backup = Builder::new()
-            .prefix(&prefix)
-            .suffix(".ini")
-            .tempfile_in(backups)?;
-        backup.write_all(&self.bytes)?;
-        backup.as_file().sync_all()?;
-        let (_, backup_path) = backup.keep().context("Could not keep a backup")?;
+        let backup = backup::create(backups, backup::Kind::Automatic, self.marks.len(), |file| {
+            file.write_all(&self.bytes)?;
+            Ok(())
+        })?;
         self.unchanged(path)?;
         temp.persist(path)
             .context("Could not replace the INI. Close ARK and check write permissions.")?;
         *self = updated;
-        Ok(Some(backup_path))
+        Ok(Some(backup.path))
     }
 }
 

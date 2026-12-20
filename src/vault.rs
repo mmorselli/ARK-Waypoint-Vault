@@ -1,5 +1,6 @@
 use crate::{
-    ini::{Document, GAME_SECTION},
+    backup::{self, Backup, Kind},
+    ini::{Document, GAME_SECTION, MAX_SIZE},
     mark::Mark,
 };
 use anyhow::{Context, Result, ensure};
@@ -20,6 +21,13 @@ pub enum Action {
     Copy,
     Move,
     Delete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum RestoreMode {
+    #[default]
+    Merge,
+    Overwrite,
 }
 
 #[derive(Default, Debug)]
@@ -103,6 +111,83 @@ impl Vault {
         self.root.join("Backups")
     }
 
+    pub fn game_folder(&self) -> Option<&Path> {
+        self.path.as_deref()?.parent()
+    }
+
+    pub fn backup_settings(&self) -> Result<Backup> {
+        let folder = self
+            .game_folder()
+            .context("Choose a game file in Settings")?;
+        backup::zip_settings(folder, &self.backups())
+    }
+
+    pub fn backup_waypoints(&self) -> Result<Backup> {
+        let path = self
+            .path
+            .as_deref()
+            .context("Choose a game file in Settings")?;
+        let doc = self.doc.as_ref().context("Reload the game file")?;
+        doc.unchanged(path)?;
+        ensure!(!doc.marks.is_empty(), "No current waypoints to back up");
+        backup::create(&self.backups(), Kind::Waypoints, doc.marks.len(), |file| {
+            write_waypoints(file, &doc.marks)?;
+            ensure!(
+                file.metadata()?.len() <= MAX_SIZE,
+                "Backup exceeds the 64 MiB limit"
+            );
+            doc.unchanged(path)
+        })
+    }
+
+    pub fn restore(&mut self, backup: &Backup, mode: RestoreMode) -> Result<Report> {
+        ensure!(backup.kind != Kind::Settings, "Select a waypoint backup");
+        let saved = Document::read(&backup.path)?;
+        saved.validate_target()?;
+        ensure!(
+            saved.marks.len() == backup.count
+                && (backup.kind == Kind::Automatic || saved.invalid.is_empty()),
+            "The backup is incomplete or damaged. Current waypoints are unchanged."
+        );
+        let backups = self.backups();
+        let path = self
+            .path
+            .as_deref()
+            .context("Choose a game file in Settings")?;
+        let doc = self.doc.as_mut().context("Reload the game file")?;
+        let mut report = Report {
+            invalid: saved.invalid.len(),
+            ..Default::default()
+        };
+        let mut add = saved.marks;
+        let mut remove = vec![];
+        match mode {
+            RestoreMode::Merge => {
+                let mut keys: HashSet<_> = doc.marks.iter().map(Mark::key).collect();
+                add.retain(|m| keys.insert(m.key()));
+                report.duplicates = backup.count - add.len();
+            }
+            RestoreMode::Overwrite => {
+                // Preserve the original order and repeated records in an exact restore.
+                if doc
+                    .marks
+                    .iter()
+                    .map(|m| &m.raw)
+                    .eq(add.iter().map(|m| &m.raw))
+                {
+                    add.clear();
+                    report.duplicates = backup.count;
+                } else {
+                    remove.extend(0..doc.marks.len());
+                }
+            }
+        }
+        report.added = add.len();
+        report.removed = remove.len();
+        report.backup = doc.save(path, &backups, &remove, &add)?;
+        Ok(report)
+    }
+
     pub fn marks(&self, tab: Tab) -> &[Mark] {
         match tab {
             Tab::Current => self.doc.as_ref().map_or(&[], |d| &d.marks),
@@ -180,11 +265,11 @@ impl Vault {
         ensure!(!indices.is_empty(), "Choose at least one waypoint");
         let mut file =
             tempfile::NamedTempFile::new_in(path.parent().context("Missing directory")?)?;
-        write!(file, "{GAME_SECTION}\r\n")?;
-        for &i in indices {
-            let mark = self.marks(tab).get(i).context("Reload the waypoint list")?;
-            write!(file, "{}\r\n", mark.raw)?;
-        }
+        let marks = indices
+            .iter()
+            .map(|&i| self.marks(tab).get(i).context("Reload the waypoint list"))
+            .collect::<Result<Vec<_>>>()?;
+        write_waypoints(file.as_file_mut(), marks)?;
         file.as_file().sync_all()?;
         file.persist_noclobber(path)
             .context("Choose a new filename to avoid overwriting existing files")?;
@@ -307,6 +392,19 @@ impl Vault {
         report.removed = remove.len();
         Ok(report)
     }
+}
+
+fn write_waypoints<'a>(
+    file: &mut fs::File,
+    marks: impl IntoIterator<Item = &'a Mark>,
+) -> Result<()> {
+    let mut writer = std::io::BufWriter::new(file);
+    write!(writer, "{GAME_SECTION}\r\n")?;
+    for mark in marks {
+        write!(writer, "{}\r\n", mark.raw)?;
+    }
+    writer.flush()?;
+    Ok(())
 }
 
 fn insert(conn: &Connection, m: &Mark) -> Result<bool> {

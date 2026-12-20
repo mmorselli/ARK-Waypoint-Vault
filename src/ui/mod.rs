@@ -4,10 +4,12 @@ mod list;
 mod style;
 #[cfg(test)]
 mod tests;
+mod utility;
 
 use crate::{
+    backup::Backup,
     maps::Region,
-    vault::{Action, Report, Tab, Vault},
+    vault::{Action, Report, RestoreMode, Tab, Vault},
 };
 use anyhow::Result;
 use chart::Chart;
@@ -15,6 +17,7 @@ use eframe::egui::*;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use style::*;
+use utility::Utility;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Filter {
@@ -35,12 +38,14 @@ enum Dialog {
     Settings,
     Details(usize),
     Confirm(Action, Vec<usize>),
+    Restore(Backup, RestoreMode),
     Message(String, String),
 }
 
 pub struct App {
     vault: Vault,
     tab: Tab,
+    utility: Option<Utility>,
     regions: Vec<Region>,
     map: usize,
     chart: Chart,
@@ -65,6 +70,10 @@ pub fn icon() -> IconData {
     }
 }
 
+fn quantity(n: usize, item: &str) -> String {
+    format!("{n} {item}{}", if n == 1 { "" } else { "s" })
+}
+
 impl App {
     pub fn new(ctx: &Context, vault: Vault) -> Self {
         setup(ctx);
@@ -76,6 +85,7 @@ impl App {
         let mut app = Self {
             vault,
             tab: Tab::Current,
+            utility: None,
             regions: vec![],
             map: 0,
             chart: Chart::default(),
@@ -197,20 +207,29 @@ impl App {
         );
         let start = (r.width() * 0.22).clamp(267., 338.);
         for (i, (tab, label, icon)) in [
-            (Tab::Current, "Current", PIN),
-            (Tab::Collected, "Collected", FOLDER),
+            (Some(Tab::Current), "Current", PIN),
+            (Some(Tab::Collected), "Collected", FOLDER),
+            (None, "Utility", TOOLS),
         ]
-        .iter()
+        .into_iter()
         .enumerate()
         {
             let x = start + 164. * i as f32;
-            let b = rect(x, r.top(), 160., r.height());
+            let width = if tab.is_some() { 160. } else { 107. };
+            let b = rect(x, r.top(), width, r.height());
             let res = hit(ui, b, label);
-            if res.clicked() && self.tab != *tab {
-                self.tab = *tab;
-                self.rebuild();
+            if res.clicked() {
+                if let Some(tab) = tab {
+                    self.utility = None;
+                    if self.tab != tab {
+                        self.tab = tab;
+                        self.rebuild();
+                    }
+                } else {
+                    self.show_utility();
+                }
             }
-            let active = self.tab == *tab;
+            let active = self.utility.is_none().then_some(self.tab) == tab;
             let c = if active {
                 MINT
             } else if res.hovered() {
@@ -218,18 +237,20 @@ impl App {
             } else {
                 MUTED
             };
-            let count = self.vault.marks(*tab).len();
             glyph(&p, pos2(x + 20., y), icon, 17., c);
             txt(&p, pos2(x + 37., y - 1.), label, strong(17.), c);
-            let at = pos2(x + if i == 0 { 118. } else { 132. }, y);
-            p.rect_filled(
-                box_at(at, if count > 99 { 39. } else { 30. }, 22.),
-                7,
-                if active { ACTIVE } else { FAINT },
-            );
-            center(&p, at, &count.to_string(), mono(13.), c);
+            if let Some(tab) = tab {
+                let count = self.vault.marks(tab).len();
+                let at = pos2(x + if i == 0 { 118. } else { 132. }, y);
+                p.rect_filled(
+                    box_at(at, if count > 99 { 39. } else { 30. }, 22.),
+                    7,
+                    if active { ACTIVE } else { FAINT },
+                );
+                center(&p, at, &count.to_string(), mono(13.), c);
+            }
             if active {
-                p.rect_filled(rect(x + 4., r.bottom() - 3., 149., 3.), 1, MINT);
+                p.rect_filled(rect(x + 4., r.bottom() - 3., width - 11., 3.), 1, MINT);
             }
         }
         let x = r.right() - 24.;
@@ -241,7 +262,7 @@ impl App {
             "",
             Kind::Quiet,
         )
-        .on_hover_text("Reload both lists  •  F5")
+        .on_hover_text("Reload waypoints and backup history  •  F5")
         .clicked()
         {
             self.reload();
@@ -254,7 +275,7 @@ impl App {
             "",
             Kind::Quiet,
         )
-        .on_hover_text("Settings and backups")
+        .on_hover_text("Settings")
         .clicked()
         {
             self.dialog = Some(Dialog::Settings);
@@ -271,7 +292,7 @@ impl App {
         .on_hover_text("Import an INI or backup into Collected")
         .clicked()
         {
-            self.import(false);
+            self.import();
         }
     }
 
@@ -354,8 +375,7 @@ impl App {
                     );
                     let name = rect(x + 15., card.top() + 14., w - 27., 29.);
                     clipped(p, name, &region.name, strong(18.), TEXT);
-                    let n = region.indices.len();
-                    let cap = format!("{n} waypoint{}", if n == 1 { "" } else { "s" });
+                    let cap = quantity(region.indices.len(), "waypoint");
                     txt(
                         p,
                         pos2(x + 16., card.top() + 56.),
@@ -377,9 +397,9 @@ impl App {
         if button(
             ui,
             rect(x, bottom - 74., w, 39.),
-            "backup",
+            "copy-all",
             COPY,
-            "Back up all",
+            "Copy all",
             kind,
         )
         .on_hover_text("Copy all current waypoints on every map to Collected")
@@ -490,7 +510,7 @@ impl App {
         let (title, description, label) = if self.tab == Tab::Collected {
             (
                 "Your collection is empty",
-                "Back up all current maps or import waypoints from a saved INI.",
+                "Copy all current maps or import waypoints from a saved INI.",
                 "Import file",
             )
         } else if missing {
@@ -532,7 +552,7 @@ impl App {
         .clicked()
         {
             if self.tab == Tab::Collected {
-                self.import(false);
+                self.import();
             } else if missing {
                 self.choose();
             } else {
@@ -543,6 +563,10 @@ impl App {
     }
 
     fn view(&mut self, ui: &mut Ui, r: Rect) {
+        if self.utility.is_some() {
+            self.utility_view(ui, r);
+            return;
+        }
         let side = (r.width() * 0.16).clamp(178., 236.);
         if !self.chart.expanded {
             self.sidebar(ui, rect(r.left(), r.top(), side, r.height()));

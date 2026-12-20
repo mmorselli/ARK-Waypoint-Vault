@@ -6,7 +6,7 @@ A Windows desktop manager for **ARK Survival Ascended**. The app runs locally an
 
 1. Run `WaypointVault.exe` from the release folder, or `cargo run --release --locked` from source.
 2. The app starts with no game file configured. In **Current**, click **Choose file** and select your `GameUserSettings.ini`. The app remembers your choice. To change it later, open **Settings → Choose game file**.
-3. Click **Back up all** to copy every map from **Current** to **Collected**. This leaves your game file untouched. The collection starts empty.
+3. Use **Utility → Back up waypoints** to save a dated copy of every map in **Current**. Use **Copy all** in the map sidebar to add the points to **Collected**, which starts empty. Both actions leave the game file untouched.
 4. **Close ARK before changing Current.** The game can replace its settings when it exits. Use **F5** to refresh both lists after playing.
 
 ## Everyday use
@@ -17,11 +17,25 @@ A Windows desktop manager for **ARK Survival Ascended**. The app runs locally an
 | Restore points and retain a backup | Select them in **Collected**, then **Copy** to **Current**. |
 | Restore and remove the saved copy | Select them in **Collected**, then **Move** to **Current**. |
 | Recover from an older file | Click **Import** and choose the INI or a renamed backup, regardless of extension. Valid waypoints from all maps go into **Collected**. |
-| Recover from an automatic backup | Choose **Settings → Import backup**. Review the imported points before copying them to **Current**. |
-| Save a portable copy | **Export** writes the selection, or the visible list on the current map when nothing is selected. **Settings → Export collection** writes the entire collection. Choose a new filename. |
+| Restore all maps from a backup | Select a manual or automatic backup in **Utility**, choose **Merge** or **Overwrite**, then click **Restore** and confirm. |
+| Review a backup in Collected | Select it in **Utility** and click **Import backup**. This adds missing points to **Collected** and leaves **Current** unchanged. |
+| Save a portable copy | **Export** writes the selection, or the visible list on the current map when nothing is selected. **Utility → Export collection** writes the entire collection. Choose a new filename. |
 | Delete points | The trash button removes the selected points from the active tab after confirmation. Deletions from **Collected** are permanent. |
 
 The collection works even when the game file is unavailable. Transfers are applied immediately. The app asks for confirmation before writing the game file or removing anything.
+
+## Utility
+
+**Back up waypoints** saves all valid points from the configured game file, including hidden points, repeated entries and maps outside the current selection. Each click creates a separate waypoint-only INI. The history lists the newest backup first, with local time, source and waypoint count. **F5** refreshes the history and both waypoint lists.
+
+To restore, select a row under **Waypoint backups** and choose a mode.
+
+* **Merge** adds missing waypoints and keeps the current version of each match.
+* **Overwrite** replaces all valid waypoints across all maps with the saved list in its original order, including repeated entries.
+
+Click **Restore** and check the source and destination before confirming. Both modes preserve other settings, malformed lines and **Collected**. Before any change to the game file, the app saves a complete copy of the original INI. To undo a restore, select that **Automatic** entry and use **Overwrite**.
+
+**Create ZIP** saves every INI file directly inside the folder containing the selected game file. It includes uppercase extensions and skips subfolders. Each ZIP appears in the separate **Game settings** history. Use **Open data folder** and open `Backups` to access the archives. **Open game settings folder** opens the directory containing the configured INI.
 
 ## Map and list
 
@@ -34,8 +48,9 @@ The collection works even when the game file is unavailable. Transfers are appli
 
 ## Storage and recovery
 
-* The database and remembered path are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Settings → Open data folder** to find them.
-* Every actual rewrite first saves a complete timestamped INI in `%LOCALAPPDATA%\WaypointVault\Backups`. These files contain your other settings as well. Keep them private. Automatic backups are retained until you remove them. Use the waypoint-only exports for sharing.
+* The database and remembered path are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
+* All backups are kept in `%LOCALAPPDATA%\WaypointVault\Backups` until you remove them. The file prefixes are `Waypoints-` for manual waypoint backups, `GameUserSettings-` for automatic copies and `GameSettings-` for ZIP archives. Leave the UTC timestamp and item count in the filename so the app can list each backup.
+* Automatic INIs and ZIP files contain other game settings. Keep them private. Use waypoint-only backups or exports for sharing.
 * Active-file writes check for external changes, validate the revised document and use a temporary file in the same folder. A failed transfer can leave an extra copy at the destination. Refresh before retrying.
 * The app reads one `SavedMinimapMarks` record per line in any section. Other lines, including malformed waypoint records, are retained. The app supports UTF-8 with or without a BOM and UTF-16 with a BOM. The file size limit is 64 MiB.
 * Duplicate matching uses map name (case-insensitive), exact waypoint name, numeric X/Y/Z and CharacterID. ID and CustomTag can recur. Import and copy keep an existing match. Moving a match removes the source only when the stored lines are identical. If the lines differ, both copies stay in place and the app reports the conflict.

@@ -1,8 +1,10 @@
 use super::{
+    backup::{self, Kind},
     ini::{Document, GAME_SECTION},
-    vault::{Action::*, Tab::*, Vault},
+    vault::{Action::*, RestoreMode::*, Tab::*, Vault},
 };
 use std::fs;
+use std::io::{Read, Write};
 use tempfile::tempdir;
 const A: &str = r#"SavedMinimapMarks=(Name="A",CustomTag="Waypoint0",Location=(X=1,Y=2,Z=3),ID=0,MapName="Dragontopia_WP",bIsShowing=False)"#;
 const B: &str = r#"SavedMinimapMarks=(Name="B",CustomTag="Waypoint1",Location=(X=4,Y=5,Z=6),ID=0,MapName="Dragontopia_WP",bIsShowing=True)"#;
@@ -134,4 +136,137 @@ fn exported_waypoints_round_trip_without_accessing_a_real_game_installation() {
     assert!(v.marks(Current).is_empty());
     v.apply(Collected, Copy, &indices).unwrap();
     assert_eq!(fs::read(file).unwrap(), original);
+}
+
+#[test]
+fn waypoint_history_survives_restart_and_restores_all_maps_in_one_write() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("GameUserSettings.ini");
+    let other_map = B.replace("Dragontopia", "TheIsland");
+    let original = format!("{GAME_SECTION}\nPrivate=1\n{A}\n{other_map}\n{A}\n");
+    fs::write(&path, &original).unwrap();
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    v.choose(path.clone()).unwrap();
+    let first = v.backup_waypoints().unwrap();
+    assert_eq!(first.count, 3);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(!fs::read_to_string(&first.path).unwrap().contains("Private"));
+    let newer = A.replace("False", "True");
+    let changed = format!(
+        "\u{feff}{GAME_SECTION}\r\nPrivate=2\r\nSavedMinimapMarks=broken\r\n{newer}\r\n{B}\r\n[Other]\r\nX=1"
+    );
+    fs::write(&path, &changed).unwrap();
+    assert!(v.backup_waypoints().is_err());
+    assert!(v.restore(&first, Overwrite).is_err());
+    v.reload().unwrap();
+    let second = v.backup_waypoints().unwrap();
+    drop(v);
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    let history = backup::history(&v.backups()).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].path, second.path);
+    assert_eq!(history[1].path, first.path);
+    let r = v.restore(&history[1], Merge).unwrap();
+    assert_eq!((r.added, r.duplicates, r.removed), (1, 2, 0));
+    assert_eq!(fs::read_to_string(r.backup.unwrap()).unwrap(), changed);
+    assert_eq!(v.marks(Current)[0].raw, newer);
+    assert_eq!(v.marks(Current)[2].raw, other_map);
+    assert!(v.restore(&first, Merge).unwrap().backup.is_none());
+    let r = v.restore(&first, Overwrite).unwrap();
+    assert_eq!((r.added, r.removed), (3, 3));
+    let restored = changed.replace(
+        &format!("{newer}\r\n{B}"),
+        &format!("{A}\r\n{other_map}\r\n{A}"),
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), restored);
+    assert!(v.restore(&first, Overwrite).unwrap().backup.is_none());
+    let history = backup::history(&v.backups()).unwrap();
+    assert_eq!(history.len(), 4);
+    assert_eq!(history[1].kind, Kind::Automatic);
+    v.restore(&history[1], Overwrite).unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+    assert!(v.marks(Collected).is_empty());
+}
+
+#[test]
+fn damaged_snapshot_or_failed_automatic_backup_blocks_overwrite() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("game.ini");
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    assert!(v.backup_waypoints().is_err() && v.backup_settings().is_err());
+    assert!(backup::history(&v.backups()).unwrap().is_empty());
+    fs::write(&path, format!("{A}\n{B}")).unwrap();
+    v.choose(path.clone()).unwrap();
+    let saved = v.backup_waypoints().unwrap();
+    fs::write(&path, B).unwrap();
+    v.reload().unwrap();
+    fs::write(&saved.path, A).unwrap();
+    assert!(v.restore(&saved, Overwrite).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), B);
+    fs::write(&saved.path, format!("{A}\n{B}")).unwrap();
+    v.root = dir.path().join("blocked");
+    fs::write(&v.root, "blocked").unwrap();
+    assert!(v.restore(&saved, Overwrite).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), B);
+    assert_eq!(v.marks(Current).len(), 1);
+}
+
+#[test]
+fn incomplete_writes_never_appear_in_backup_history() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("GameUserSettings.ini");
+    fs::write(&path, A).unwrap();
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    v.choose(path.clone()).unwrap();
+    let first = v.backup_waypoints().unwrap();
+    let doc = v.doc.as_ref().unwrap();
+    let result = backup::create(&v.backups(), Kind::Waypoints, 1, |out| {
+        out.write_all(A.as_bytes())?;
+        fs::write(&path, B)?;
+        doc.unchanged(&path)
+    });
+    assert!(result.is_err());
+    assert_eq!(fs::read_dir(v.backups()).unwrap().count(), 1);
+    let history = backup::history(&v.backups()).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].path, first.path);
+    assert_eq!(fs::read_to_string(&path).unwrap(), B);
+}
+
+#[test]
+fn zip_history_contains_only_ini_files_from_the_selected_directory() {
+    let dir = tempdir().unwrap();
+    let game = dir.path().join("game");
+    fs::create_dir_all(game.join("nested.ini")).unwrap();
+    let path = game.join("GameUserSettings.ini");
+    fs::write(&path, A).unwrap();
+    let extra = [0xffu8, 0xfe, 0x41, 0];
+    fs::write(game.join("Grafìca.INI"), extra).unwrap();
+    fs::write(game.join("game.ini.bak"), B).unwrap();
+    fs::write(game.join("nested.ini/skip.ini"), B).unwrap();
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    v.choose(path.clone()).unwrap();
+    assert_eq!(v.game_folder(), Some(game.as_path()));
+    let first = v.backup_settings().unwrap();
+    fs::write(&path, B).unwrap();
+    let second = v.backup_settings().unwrap();
+    assert_ne!(first.path, second.path);
+    let history = backup::history(&v.backups()).unwrap();
+    assert_eq!(history.len(), 2);
+    for (backup, expected) in history.iter().zip([B, A]) {
+        assert_eq!(backup.kind, Kind::Settings);
+        assert_eq!(backup.count, 2);
+        let mut zip = zip::ZipArchive::new(fs::File::open(&backup.path).unwrap()).unwrap();
+        assert_eq!(zip.len(), 2);
+        for (name, data) in [
+            ("GameUserSettings.ini", expected.as_bytes()),
+            ("Grafìca.INI", &extra[..]),
+        ] {
+            let mut entry = zip.by_name(name).unwrap();
+            assert_eq!(entry.compression(), zip::CompressionMethod::Deflated);
+            let mut bytes = vec![];
+            entry.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, data);
+        }
+    }
 }

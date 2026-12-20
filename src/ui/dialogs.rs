@@ -3,10 +3,10 @@ use rfd::FileDialog;
 use std::path::Path;
 
 impl App {
-    fn notify(&mut self, msg: String) {
+    pub(super) fn notify(&mut self, msg: String) {
         self.notice = Some((msg, Instant::now() + Duration::from_secs(5)));
     }
-    fn error(&mut self, e: anyhow::Error) {
+    pub(super) fn error(&mut self, e: anyhow::Error) {
         self.dialog = Some(Dialog::Message(
             "Could not complete the operation".into(),
             format!("{e:#}"),
@@ -19,6 +19,9 @@ impl App {
             return;
         }
         self.rebuild();
+        if self.utility.is_some() {
+            self.show_utility();
+        }
         if let Some(reason) = &self.vault.load_error {
             self.dialog = Some(Dialog::Message(
                 "Cannot read the game file".into(),
@@ -38,6 +41,7 @@ impl App {
         match self.vault.choose(file) {
             Ok(()) => {
                 self.file_changed = false;
+                self.utility = None;
                 self.tab = Tab::Current;
                 self.rebuild();
                 self.notify("Game file connected".into());
@@ -45,17 +49,18 @@ impl App {
             Err(e) => self.error(e),
         }
     }
-    pub(super) fn import(&mut self, backup: bool) {
-        let mut picker =
-            FileDialog::new().set_title("Import waypoints into Collected from any INI or backup");
-        if backup {
-            picker = picker.set_directory(self.vault.backups());
+    pub(super) fn import(&mut self) {
+        if let Some(file) = FileDialog::new()
+            .set_title("Import waypoints into Collected from any INI or backup")
+            .pick_file()
+        {
+            self.import_file(&file);
         }
-        let Some(file) = picker.pick_file() else {
-            return;
-        };
-        match self.vault.import(&file) {
+    }
+    pub(super) fn import_file(&mut self, file: &Path) {
+        match self.vault.import(file) {
             Ok(r) => {
+                self.utility = None;
                 self.tab = Tab::Collected;
                 self.rebuild();
                 self.dialog = Some(Dialog::Message(
@@ -78,7 +83,7 @@ impl App {
         self.export_ids(self.tab, ids);
     }
 
-    fn export_ids(&mut self, tab: Tab, ids: Vec<usize>) {
+    pub(super) fn export_ids(&mut self, tab: Tab, ids: Vec<usize>) {
         if ids.is_empty() {
             self.notify("No visible waypoints to export".into());
             return;
@@ -91,7 +96,7 @@ impl App {
             return;
         };
         match self.vault.export(tab, &ids, &file) {
-            Ok(()) => self.notify(format!("Exported {} waypoints", ids.len())),
+            Ok(()) => self.notify(format!("Exported {}", quantity(ids.len(), "waypoint"))),
             Err(e) => self.error(e),
         }
     }
@@ -153,29 +158,13 @@ impl App {
                     choice = Some(Choice::Choose);
                 }
                 ui.separator();
-                field(
-                    ui,
-                    "LOCAL DATABASE AND AUTOMATIC BACKUPS",
-                    &self.vault.root.display().to_string(),
-                );
-                ui.label("The complete INI is backed up before each change. Import an earlier backup to recover waypoints into Collected.");
-                ui.horizontal(|ui| {
-                    if secondary(ui, "Open data folder") {
-                        choice = Some(Choice::Open);
-                    }
-                    if self.vault.backups().is_dir() && secondary(ui, "Import backup…") {
-                        choice = Some(Choice::Import);
-                    }
-                    if !self.vault.marks(Tab::Collected).is_empty()
-                        && secondary(ui, "Export collection…")
-                    {
-                        choice = Some(Choice::Export);
-                    }
-                });
-                ui.separator();
                 ui.label(
-                    RichText::new("Waypoint Vault  1.0   /   Unofficial ARK companion")
-                        .color(MUTED),
+                    RichText::new(concat!(
+                        "Waypoint Vault  ",
+                        env!("CARGO_PKG_VERSION"),
+                        "   /   Unofficial ARK companion"
+                    ))
+                    .color(MUTED),
                 );
                 ui.horizontal(|ui| {
                     ui.hyperlink_to(
@@ -192,6 +181,30 @@ impl App {
                     );
                 });
             }
+            Dialog::Restore(backup, mode) => {
+                let saved = quantity(backup.count, "saved waypoint");
+                let current = quantity(self.vault.marks(Tab::Current).len(), "current waypoint");
+                match mode {
+                    RestoreMode::Merge => {
+                        ui.label(format!("Merge {saved} into Current across all maps? Existing points keep their current data."));
+                    }
+                    RestoreMode::Overwrite => {
+                        ui.colored_label(
+                            RED,
+                            format!("Replace {current} across all maps with {saved}?"),
+                        );
+                    }
+                }
+                ui.label("Other game settings and Collected will stay unchanged.");
+                ui.colored_label(
+                    AMBER,
+                    "Close ARK first. The complete INI will be backed up before any change.",
+                );
+                field(ui, "BACKUP", &backup.path.display().to_string());
+                if let Some(path) = &self.vault.path {
+                    field(ui, "GAME FILE", &path.display().to_string());
+                }
+            }
             Dialog::Confirm(a, ids) => {
                 let src = if self.tab == Tab::Current {
                     "Current"
@@ -203,8 +216,7 @@ impl App {
                 } else {
                     "Current"
                 };
-                let n = ids.len();
-                let what = format!("{n} waypoint{}", if n == 1 { "" } else { "s" });
+                let what = quantity(ids.len(), "waypoint");
                 ui.label(match a{
                         Action::Delete=>format!("Delete {what} from {src}?"),
                         Action::Copy=>format!("Copy {what} from {src} to {dest}? Existing points will be skipped."),
@@ -279,14 +291,18 @@ impl App {
         let result = modal.show(ctx, |ui| {
             ui.set_width(514.);
             ui.spacing_mut().item_spacing = vec2(8., 11.);
-            let (title, action, accept, destructive) = match &dialog {
-                Dialog::Settings => ("Settings", None, "Done", false),
-                Dialog::Details(_) => ("Waypoint details", None, "Done", false),
-                Dialog::Message(title, _) => (&**title, None, "OK", false),
+            let (title, accept, destructive) = match &dialog {
+                Dialog::Settings => ("Settings", "Done", false),
+                Dialog::Details(_) => ("Waypoint details", "Done", false),
+                Dialog::Message(title, _) => (&**title, "OK", false),
+                Dialog::Restore(_, RestoreMode::Merge) => ("Restore to Current", "Merge", false),
+                Dialog::Restore(_, RestoreMode::Overwrite) => {
+                    ("Restore to Current", "Overwrite", true)
+                }
                 Dialog::Confirm(a, _) => match a {
-                    Action::Copy => ("Copy to Current", Some(a), "Copy", false),
-                    Action::Move => ("Move waypoints", Some(a), "Move", false),
-                    Action::Delete => ("Delete waypoints", Some(a), "Delete", true),
+                    Action::Copy => ("Copy to Current", "Copy", false),
+                    Action::Move => ("Move waypoints", "Move", false),
+                    Action::Delete => ("Delete waypoints", "Delete", true),
                 },
             };
             ui.heading(title);
@@ -297,7 +313,7 @@ impl App {
                 .inner;
             ui.add_space(6.);
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::hover());
-            if action.is_some()
+            if matches!(dialog, Dialog::Confirm(..) | Dialog::Restore(..))
                 && button(
                     ui,
                     rect(area.right() - 225., area.top(), 102., 38.),
@@ -335,23 +351,22 @@ impl App {
         if let Some(choice) = result.inner {
             self.dialog = None;
             match choice {
-                Choice::Accept => {
-                    if let Dialog::Confirm(action, ids) = dialog {
-                        self.perform(self.tab, action, ids);
-                    }
-                }
+                Choice::Accept => match dialog {
+                    Dialog::Confirm(action, ids) => self.perform(self.tab, action, ids),
+                    Dialog::Restore(backup, mode) => match self.vault.restore(&backup, mode) {
+                        Ok(report) => {
+                            self.utility = None;
+                            self.tab = Tab::Current;
+                            self.file_changed = false;
+                            self.rebuild();
+                            self.report(report);
+                        }
+                        Err(e) => self.error(e),
+                    },
+                    _ => (),
+                },
                 Choice::Cancel => (),
-                Choice::Import => self.import(true),
-                Choice::Export => self.export_ids(
-                    Tab::Collected,
-                    (0..self.vault.marks(Tab::Collected).len()).collect(),
-                ),
                 Choice::Choose => self.choose(),
-                Choice::Open => {
-                    if let Err(e) = open_dir(&self.vault.root) {
-                        self.error(e);
-                    }
-                }
                 Choice::Copied => self.notify("INI line copied".to_owned()),
             }
         }
@@ -361,9 +376,6 @@ enum Choice {
     Accept,
     Cancel,
     Choose,
-    Import,
-    Export,
-    Open,
     Copied,
 }
 
@@ -378,14 +390,4 @@ fn field(ui: &mut Ui, label: &str, value: &str) {
 fn secondary(ui: &mut Ui, title: &str) -> bool {
     ui.add(Button::new(title).min_size(vec2(0., 32.)).corner_radius(6))
         .clicked()
-}
-fn open_dir(path: &Path) -> Result<()> {
-    std::process::Command::new(if cfg!(windows) {
-        "explorer.exe"
-    } else {
-        "xdg-open"
-    })
-    .arg(path)
-    .spawn()?;
-    Ok(())
 }
