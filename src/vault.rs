@@ -1,0 +1,314 @@
+use crate::{
+    ini::{Document, GAME_SECTION},
+    mark::Mark,
+};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+const DEFAULT_INI: &str = r"T:\giochi\steam\steamapps\common\ARK Survival Ascended\ShooterGame\Saved\Config\Windows\GameUserSettings.ini";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Current,
+    Collected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Copy,
+    Move,
+    Delete,
+}
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub added: usize,
+    pub duplicates: usize,
+    pub removed: usize,
+    pub conflicts: usize,
+    pub invalid: usize,
+    pub backup: Option<PathBuf>,
+}
+
+impl Report {
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.added > 0 {
+            parts.push(format!("{} added", self.added));
+        }
+        if self.removed > 0 {
+            parts.push(format!("{} removed", self.removed));
+        }
+        if self.duplicates > 0 {
+            parts.push(format!("{} already present", self.duplicates));
+        }
+        if self.conflicts > 0 {
+            parts.push(format!(
+                "{} different versions kept at source",
+                self.conflicts
+            ));
+        }
+        if self.invalid > 0 {
+            parts.push(format!("{} malformed lines skipped", self.invalid));
+        }
+        if self.backup.is_some() {
+            parts.push("INI backup saved".into());
+        }
+        if parts.is_empty() {
+            "No waypoints found".into()
+        } else {
+            parts.join("  ·  ")
+        }
+    }
+}
+
+pub struct Vault {
+    conn: Connection,
+    pub root: PathBuf,
+    pub path: PathBuf,
+    pub doc: Option<Document>,
+    pub load_error: Option<String>,
+    library: Vec<Mark>,
+}
+
+impl Vault {
+    pub fn open(root: PathBuf) -> Result<Self> {
+        fs::create_dir_all(&root)?;
+        let conn = Connection::open(root.join("waypoints.sqlite3"))?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS marks(identity BLOB PRIMARY KEY, raw TEXT NOT NULL,
+            saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
+        )?;
+        let path: Option<String> = conn
+            .query_row("SELECT value FROM settings WHERE key='ini'", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let mut vault = Self {
+            conn,
+            root,
+            path: path.map_or_else(|| PathBuf::from(DEFAULT_INI), PathBuf::from),
+            doc: None,
+            load_error: None,
+            library: vec![],
+        };
+        vault.reload()?;
+        Ok(vault)
+    }
+
+    pub fn backups(&self) -> PathBuf {
+        self.root.join("Backups")
+    }
+
+    pub fn marks(&self, tab: Tab) -> &[Mark] {
+        match tab {
+            Tab::Current => self.doc.as_ref().map_or(&[], |d| &d.marks),
+            Tab::Collected => &self.library,
+        }
+    }
+
+    pub fn choose(&mut self, path: PathBuf) -> Result<()> {
+        let doc = Document::read(&path)?;
+        doc.validate_target()?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO settings VALUES ('ini',?1)",
+            [path.to_string_lossy().as_ref()],
+        )?;
+        self.path = path;
+        self.doc = Some(doc);
+        self.load_error = None;
+        Ok(())
+    }
+
+    pub fn reload(&mut self) -> Result<()> {
+        self.reload_library()?;
+        match Document::read(&self.path).and_then(|d| {
+            d.validate_target()?;
+            Ok(d)
+        }) {
+            Ok(doc) => {
+                self.doc = Some(doc);
+                self.load_error = None;
+            }
+            Err(e) => {
+                self.doc = None;
+                self.load_error = Some(format!("{e:#}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn reload_library(&mut self) -> Result<()> {
+        let mut stmt = self.conn.prepare("SELECT raw FROM marks ORDER BY rowid")?;
+        let mut rows = stmt.query([])?;
+        let mut library = vec![];
+        while let Some(row) = rows.next()? {
+            library.push(Mark::parse(&row.get::<_, String>(0)?)?);
+        }
+        self.library = library;
+        Ok(())
+    }
+
+    pub fn import(&mut self, path: &Path) -> Result<Report> {
+        let doc = Document::read(path)?;
+        let mut report = Report {
+            invalid: doc.invalid.len(),
+            ..Default::default()
+        };
+        let tx = self.conn.transaction()?;
+        for m in &doc.marks {
+            if insert(&tx, m)? {
+                report.added += 1;
+            } else {
+                report.duplicates += 1;
+            }
+        }
+        tx.commit()?;
+        self.reload_library()?;
+        Ok(report)
+    }
+
+    pub fn export(&self, tab: Tab, indices: &[usize], path: &Path) -> Result<()> {
+        ensure!(!indices.is_empty(), "Choose at least one waypoint");
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().context("Missing directory")?)?;
+        write!(file, "{GAME_SECTION}\r\n")?;
+        for &i in indices {
+            let mark = self.marks(tab).get(i).context("Reload the waypoint list")?;
+            write!(file, "{}\r\n", mark.raw)?;
+        }
+        file.as_file().sync_all()?;
+        file.persist_noclobber(path)
+            .context("Choose a new filename to avoid overwriting existing files")?;
+        Ok(())
+    }
+
+    pub fn apply(&mut self, tab: Tab, action: Action, selected: &[usize]) -> Result<Report> {
+        let mut report = Report::default();
+        ensure!(!selected.is_empty(), "Select at least one waypoint");
+        let mut unique = HashSet::new();
+        let indices: Vec<_> = selected
+            .iter()
+            .copied()
+            .filter(|i| unique.insert(*i))
+            .collect();
+        ensure!(
+            indices.iter().all(|&i| i < self.marks(tab).len()),
+            "Reload the waypoint list"
+        );
+        let backups = self.backups();
+        let mut remove = Vec::new();
+        match tab {
+            Tab::Current => {
+                let doc = self
+                    .doc
+                    .as_mut()
+                    .context("Choose a game file in Settings")?;
+                doc.unchanged(&self.path)?;
+                if action == Action::Delete {
+                    remove = indices;
+                } else {
+                    let tx = self
+                        .conn
+                        .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    for i in indices {
+                        let m = &doc.marks[i];
+                        if insert(&tx, m)? {
+                            report.added += 1;
+                        } else {
+                            report.duplicates += 1;
+                            if action == Action::Move && !exact_copy(&tx, m)? {
+                                report.conflicts += 1;
+                                continue;
+                            }
+                        }
+                        if action == Action::Move {
+                            remove.push(i);
+                        }
+                    }
+                    // Make the destination durable first. A failed INI write can
+                    // leave a second copy, but cannot discard the original.
+                    tx.commit()?;
+                    self.reload_library()?;
+                }
+                report.backup =
+                    self.doc
+                        .as_mut()
+                        .unwrap()
+                        .save(&self.path, &backups, &remove, &[])?;
+            }
+            Tab::Collected => {
+                let tx = self
+                    .conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let mut add = vec![];
+                if action == Action::Delete {
+                    remove = indices;
+                } else {
+                    let doc = self
+                        .doc
+                        .as_mut()
+                        .context("Choose a game file in Settings")?;
+                    let mut existing: HashMap<_, _> = doc
+                        .marks
+                        .iter()
+                        .map(|m| (m.key(), m.raw.as_str()))
+                        .collect();
+                    for i in indices {
+                        let m = &self.library[i];
+                        ensure!(exact_copy(&tx, m)?, "The collection changed. Reload first.");
+                        if let Some(raw) = existing.get(&m.key()) {
+                            report.duplicates += 1;
+                            if action == Action::Move && *raw != m.raw {
+                                report.conflicts += 1;
+                                continue;
+                            }
+                        } else {
+                            existing.insert(m.key(), &m.raw);
+                            add.push(m.clone());
+                            report.added += 1;
+                        }
+                        if action == Action::Move {
+                            remove.push(i);
+                        }
+                    }
+                    report.backup = doc.save(&self.path, &backups, &[], &add)?;
+                }
+                for &i in &remove {
+                    let m = &self.library[i];
+                    ensure!(
+                        tx.execute(
+                            "DELETE FROM marks WHERE identity=? AND raw=?",
+                            params![m.key().as_bytes(), m.raw]
+                        )? == 1,
+                        "The collection changed. Reload first."
+                    );
+                }
+                tx.commit()?;
+                self.reload_library()?;
+            }
+        }
+        report.removed = remove.len();
+        Ok(report)
+    }
+}
+
+fn insert(conn: &Connection, m: &Mark) -> Result<bool> {
+    Ok(conn.execute(
+        "INSERT INTO marks(identity,raw) VALUES(?,?) ON CONFLICT(identity) DO NOTHING",
+        params![m.key().as_bytes(), m.raw],
+    )? == 1)
+}
+
+fn exact_copy(conn: &Connection, m: &Mark) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM marks WHERE identity=? AND raw=?)",
+        params![m.key().as_bytes(), m.raw],
+        |r| r.get(0),
+    )?)
+}

@@ -1,0 +1,82 @@
+use super::*;
+use std::fs;
+
+fn frame(app: &mut App, ctx: &Context, events: Vec<Event>) {
+    let input = RawInput {
+        screen_rect: Some(rect(0., 0., 1024., 640.)),
+        events,
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.render(ctx));
+}
+fn click(app: &mut App, ctx: &Context, x: f32, y: f32) {
+    let pos = pos2(x, y);
+    frame(app, ctx, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(
+            app,
+            ctx,
+            vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+    }
+    frame(app, ctx, vec![]);
+}
+
+#[test]
+fn desktop_clicks_tabs_selection_copy_and_move_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut vault = Vault::open(dir.path().into()).unwrap();
+    let path = dir.path().join("test.ini");
+    let mark = r#"SavedMinimapMarks=(Name="Base",Location=(X=0,Y=0,Z=0),MapName="Custom_WP")"#;
+    fs::write(
+        &path,
+        format!(
+            "{mark}\n{}\n{}",
+            mark.replace("Base", "Cave"),
+            mark.replace("Custom", "Mod")
+        ),
+    )
+    .unwrap();
+    vault.choose(path.clone()).unwrap();
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, vault);
+    frame(&mut app, &ctx, vec![]);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.map, 0);
+    click(&mut app, &ctx, 305., 263.);
+    assert_eq!(app.selected.len(), 1);
+    click(&mut app, &ctx, 247., 309.);
+    assert_eq!(app.selected.len(), 2);
+    click(&mut app, &ctx, 276., 558.);
+    assert_eq!(app.vault.marks(Tab::Collected).len(), 2);
+    click(&mut app, &ctx, 491., 45.);
+    assert_eq!(app.tab, Tab::Collected);
+    assert!(app.selected.is_empty());
+    click(&mut app, &ctx, 308., 266.);
+    click(&mut app, &ctx, 450., 558.);
+    assert!(matches!(app.dialog, Some(Dialog::Confirm(Action::Move, _))));
+    click(&mut app, &ctx, 70., 124.);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.vault.marks(Tab::Collected).len(), 2);
+    click(&mut app, &ctx, 100., 525.);
+    assert_eq!(app.vault.marks(Tab::Collected).len(), 3);
+    click(&mut app, &ctx, 111., 259.);
+    assert_eq!(app.map, 1);
+    assert_eq!(app.regions[1].key, "Mod_WP");
+    assert!(!app.vault.backups().exists());
+    click(&mut app, &ctx, 799., 284.);
+    assert_eq!(app.selected.len(), 1, "select a pin on the chart");
+    fs::write(&path, mark).unwrap();
+    app.next_check = Instant::now();
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.file_changed);
+    click(&mut app, &ctx, 400., 621.);
+    assert!(!app.file_changed);
+    assert_eq!(app.vault.marks(Tab::Current).len(), 1);
+    assert_eq!(app.vault.marks(Tab::Collected).len(), 3);
+}

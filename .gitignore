@@ -1,0 +1,6 @@
+/target
+*.sqlite*
+*.ini
+*.bak
+*.tmp
+/dist
