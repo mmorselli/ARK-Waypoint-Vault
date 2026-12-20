@@ -9,8 +9,6 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const DEFAULT_INI: &str = r"T:\giochi\steam\steamapps\common\ARK Survival Ascended\ShooterGame\Saved\Config\Windows\GameUserSettings.ini";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Current,
@@ -69,7 +67,7 @@ impl Report {
 pub struct Vault {
     conn: Connection,
     pub root: PathBuf,
-    pub path: PathBuf,
+    pub path: Option<PathBuf>,
     pub doc: Option<Document>,
     pub load_error: Option<String>,
     library: Vec<Mark>,
@@ -92,7 +90,7 @@ impl Vault {
         let mut vault = Self {
             conn,
             root,
-            path: path.map_or_else(|| PathBuf::from(DEFAULT_INI), PathBuf::from),
+            path: path.filter(|s| !s.trim().is_empty()).map(PathBuf::from),
             doc: None,
             load_error: None,
             library: vec![],
@@ -119,7 +117,7 @@ impl Vault {
             "INSERT OR REPLACE INTO settings VALUES ('ini',?1)",
             [path.to_string_lossy().as_ref()],
         )?;
-        self.path = path;
+        self.path = Some(path);
         self.doc = Some(doc);
         self.load_error = None;
         Ok(())
@@ -127,7 +125,12 @@ impl Vault {
 
     pub fn reload(&mut self) -> Result<()> {
         self.reload_library()?;
-        match Document::read(&self.path).and_then(|d| {
+        let Some(path) = &self.path else {
+            self.doc = None;
+            self.load_error = None;
+            return Ok(());
+        };
+        match Document::read(path).and_then(|d| {
             d.validate_target()?;
             Ok(d)
         }) {
@@ -205,11 +208,15 @@ impl Vault {
         let mut remove = Vec::new();
         match tab {
             Tab::Current => {
+                let path = self
+                    .path
+                    .clone()
+                    .context("Choose a game file in Settings")?;
                 let doc = self
                     .doc
                     .as_mut()
                     .context("Choose a game file in Settings")?;
-                doc.unchanged(&self.path)?;
+                doc.unchanged(&path)?;
                 if action == Action::Delete {
                     remove = indices;
                 } else {
@@ -236,11 +243,11 @@ impl Vault {
                     tx.commit()?;
                     self.reload_library()?;
                 }
-                report.backup =
-                    self.doc
-                        .as_mut()
-                        .unwrap()
-                        .save(&self.path, &backups, &remove, &[])?;
+                report.backup = self
+                    .doc
+                    .as_mut()
+                    .unwrap()
+                    .save(&path, &backups, &remove, &[])?;
             }
             Tab::Collected => {
                 let tx = self
@@ -250,6 +257,10 @@ impl Vault {
                 if action == Action::Delete {
                     remove = indices;
                 } else {
+                    let path = self
+                        .path
+                        .as_deref()
+                        .context("Choose a game file in Settings")?;
                     let doc = self
                         .doc
                         .as_mut()
@@ -277,7 +288,7 @@ impl Vault {
                             remove.push(i);
                         }
                     }
-                    report.backup = doc.save(&self.path, &backups, &[], &add)?;
+                    report.backup = doc.save(path, &backups, &[], &add)?;
                 }
                 for &i in &remove {
                     let m = &self.library[i];

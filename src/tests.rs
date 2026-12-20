@@ -24,7 +24,7 @@ fn round_trip_move_copy_delete_and_persist() {
     assert_eq!(v.marks(Current).len(), 1);
     drop(v);
     let mut v = Vault::open(dir.path().into()).unwrap();
-    assert_eq!(v.path, ini);
+    assert_eq!(v.path.as_ref(), Some(&ini));
     assert_eq!(v.marks(Collected).len(), 2);
     assert_eq!(v.apply(Collected, Copy, &[1]).unwrap().added, 1);
     assert_eq!(fs::read_to_string(&ini).unwrap(), original);
@@ -93,36 +93,45 @@ fn concurrent_game_write_or_backup_failure_cannot_lose_source() {
 }
 
 #[test]
-fn local_game_file_read_only_if_available() {
+fn fresh_install_stays_unconfigured_until_a_valid_file_is_chosen() {
+    let dir = tempdir().unwrap();
+    let ini = dir.path().join("GameUserSettings.ini");
+    fs::write(&ini, A).unwrap();
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    assert!(v.path.is_none() && v.doc.is_none() && v.load_error.is_none());
+    assert!(v.marks(Current).is_empty());
+    assert_eq!(v.import(&ini).unwrap().added, 1);
+    assert!(v.choose(dir.path().join("missing.ini")).is_err());
+    v.reload().unwrap();
+    assert!(v.path.is_none() && v.doc.is_none() && v.load_error.is_none());
+    assert!(v.apply(Collected, Copy, &[0]).is_err());
+    assert!(v.apply(Collected, Move, &[0]).is_err());
+    assert!(!v.backups().exists());
+    assert_eq!(fs::read_to_string(&ini).unwrap(), A);
+    drop(v);
+    let mut v = Vault::open(dir.path().into()).unwrap();
+    assert!(v.path.is_none() && v.load_error.is_none());
+    assert_eq!(v.marks(Collected).len(), 1);
+    v.choose(ini.clone()).unwrap();
+    assert_eq!(v.path, Some(ini));
+    assert_eq!(v.marks(Current).len(), 1);
+}
+
+#[test]
+fn exported_waypoints_round_trip_without_accessing_a_real_game_installation() {
     let dir = tempdir().unwrap();
     let mut v = Vault::open(dir.path().into()).unwrap();
-    if v.path.is_file() {
-        let doc = Document::read(&v.path).unwrap();
-        println!(
-            "{} valid waypoints, {} malformed lines",
-            doc.marks.len(),
-            doc.invalid.len()
-        );
-        doc.validate_target().unwrap();
-        if doc.marks.is_empty() {
-            return;
-        }
-        let test_file = dir.path().join("waypoints-only.ini");
-        let indices: Vec<_> = (0..doc.marks.len()).collect();
-        v.export(Current, &indices, &test_file).unwrap();
-        // From here on only the temporary waypoint-only file can be edited.
-        v.choose(test_file.clone()).unwrap();
-        assert_eq!(v.path, test_file);
-        let original = fs::read(&test_file).unwrap();
-        let r = v.apply(Current, Move, &indices).unwrap();
-        if r.conflicts == 0 && r.duplicates == 0 {
-            assert_eq!(v.marks(Current).len(), 0);
-            v.apply(Collected, Copy, &indices).unwrap();
-            assert_eq!(fs::read(test_file).unwrap(), original);
-            println!(
-                "{} original waypoint lines restored byte for byte in a temporary file",
-                indices.len()
-            );
-        }
-    }
+    let backup = dir.path().join("archive.txt");
+    fs::write(&backup, format!("{A}\n{B}")).unwrap();
+    v.import(&backup).unwrap();
+    let file = dir.path().join("waypoints-only.ini");
+    let indices = [0, 1];
+    v.export(Collected, &indices, &file).unwrap();
+    v.apply(Collected, Delete, &indices).unwrap();
+    v.choose(file.clone()).unwrap();
+    let original = fs::read(&file).unwrap();
+    v.apply(Current, Move, &indices).unwrap();
+    assert!(v.marks(Current).is_empty());
+    v.apply(Collected, Copy, &indices).unwrap();
+    assert_eq!(fs::read(file).unwrap(), original);
 }

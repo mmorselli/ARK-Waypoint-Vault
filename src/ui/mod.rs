@@ -416,25 +416,28 @@ impl App {
             }
             return;
         }
+        let game_file = self.vault.path.as_deref();
         let error = self.vault.load_error.is_some();
         let invalid = self.vault.doc.as_ref().map_or(0, |d| d.invalid.len());
         let dot = if error {
             RED
         } else if invalid > 0 {
             AMBER
+        } else if game_file.is_none() {
+            MUTED
         } else {
             MINT
         };
         p.circle_filled(pos2(27., y), 4., dot);
-        let path = self.vault.path.display().to_string();
-        let name = if error {
+        let name = if game_file.is_none() {
+            "No game file selected".into()
+        } else if error {
             "Choose game file".into()
         } else if invalid > 0 {
             format!("{invalid} invalid lines • Settings")
         } else {
-            self.vault
-                .path
-                .file_name()
+            game_file
+                .and_then(|path| path.file_name())
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string()
@@ -446,13 +449,6 @@ impl App {
             strong(13.),
             if error || invalid > 0 { dot } else { MUTED },
         );
-        let folder = self
-            .vault
-            .path
-            .parent()
-            .unwrap_or(&self.vault.path)
-            .display()
-            .to_string();
         let middle = rect(260., r.top(), r.width() - 474., r.height());
         if let Some((msg, until)) = &self.notice
             && *until > Instant::now()
@@ -468,10 +464,14 @@ impl App {
             );
             ui.ctx()
                 .request_repaint_after(until.saturating_duration_since(Instant::now()));
-        } else {
-            clipped(&p, middle, &folder, mono(12.5), DIM);
+        } else if let Some(folder) = game_file.and_then(|path| path.parent()) {
+            clipped(&p, middle, &folder.display().to_string(), mono(12.5), DIM);
         }
-        if hit(ui, r, "file-path").on_hover_text(path).clicked() {
+        let hint = game_file.map_or_else(
+            || "Choose a game file in Settings".into(),
+            |path| path.display().to_string(),
+        );
+        if hit(ui, r, "file-path").on_hover_text(hint).clicked() {
             self.dialog = Some(Dialog::Settings);
         }
         p.text(
@@ -609,7 +609,8 @@ impl App {
                     .vault
                     .doc
                     .as_ref()
-                    .is_some_and(|doc| doc.unchanged(&self.vault.path).is_err());
+                    .zip(self.vault.path.as_deref())
+                    .is_some_and(|(doc, path)| doc.unchanged(path).is_err());
                 self.next_check = now + Duration::from_secs(3);
             }
             ctx.request_repaint_after(self.next_check.saturating_duration_since(now));

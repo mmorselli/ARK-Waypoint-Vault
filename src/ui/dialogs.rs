@@ -130,11 +130,11 @@ impl App {
         let mut choice = None;
         match dialog {
             Dialog::Settings => {
-                field(
-                    ui,
-                    "CURRENT GAME FILE",
-                    &self.vault.path.display().to_string(),
+                let path = self.vault.path.as_deref().map_or_else(
+                    || "No game file selected".into(),
+                    |p| p.display().to_string(),
                 );
+                field(ui, "CURRENT GAME FILE", &path);
                 if let Some(reason) = &self.vault.load_error {
                     ui.colored_label(AMBER, reason);
                 }
@@ -221,7 +221,9 @@ impl App {
                     ui.colored_label(RED, "Deletion from the local database is permanent.");
                 } else {
                     ui.colored_label(AMBER,"Close ARK before continuing. A full backup will be saved first if the file changes.");
-                    field(ui, "GAME FILE", &self.vault.path.display().to_string());
+                    if let Some(path) = &self.vault.path {
+                        field(ui, "GAME FILE", &path.display().to_string());
+                    }
                 }
             }
             Dialog::Message(_, message) => {

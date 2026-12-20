@@ -5,7 +5,7 @@ A Windows desktop manager for **ARK Survival Ascended**. The app runs locally an
 ## First use
 
 1. Run `WaypointVault.exe` from the release folder, or `cargo run --release --locked` from source.
-2. Check the path at the bottom of the window. The first launch looks for `GameUserSettings.ini` under `T:\giochi\steam\steamapps\common\ARK Survival Ascended\ShooterGame\Saved\Config\Windows`. Open **Settings → Choose game file** to use a different installation. The app remembers your choice.
+2. The app starts with no game file configured. In **Current**, click **Choose file** and select your `GameUserSettings.ini`. The app remembers your choice. To change it later, open **Settings → Choose game file**.
 3. Click **Back up all** to copy every map from **Current** to **Collected**. This leaves your game file untouched. The collection starts empty.
 4. **Close ARK before changing Current.** The game can replace its settings when it exits. Use **F5** to refresh both lists after playing.
 

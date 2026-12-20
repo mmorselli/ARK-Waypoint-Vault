@@ -252,7 +252,10 @@ impl App {
             Tab::Current => "Collected",
             Tab::Collected => "Current",
         };
-        let msg = if n == 0 {
+        let can_transfer = self.vault.doc.is_some();
+        let msg = if !can_transfer {
+            "Choose a game file in Settings to transfer waypoints".to_owned()
+        } else if n == 0 {
             format!("Select waypoints to transfer to {dest}")
         } else {
             format!("{n} selected   →   {dest}")
@@ -273,22 +276,25 @@ impl App {
                 if index == 2 { 40. } else { a },
                 35.,
             );
-            let tip = if index == 2 {
+            let enabled = n > 0 && (can_transfer || *action == Action::Delete);
+            let tip = if *action == Action::Delete {
                 "Delete from this tab".to_owned()
+            } else if !can_transfer {
+                "Choose a game file in Settings".to_owned()
             } else {
                 format!("{label} to {dest}")
             };
             if button(
                 ui,
                 b,
-                &tip,
+                icon,
                 icon,
                 label,
-                if n == 0 { Kind::Disabled } else { *kind },
+                if enabled { *kind } else { Kind::Disabled },
             )
             .on_hover_text(tip)
             .clicked()
-                && n > 0
+                && enabled
             {
                 let chosen = visible
                     .iter()

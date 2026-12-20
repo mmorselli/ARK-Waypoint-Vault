@@ -28,6 +28,38 @@ fn click(app: &mut App, ctx: &Context, x: f32, y: f32) {
 }
 
 #[test]
+fn first_launch_allows_collection_use_without_a_game_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::open(dir.path().into()).unwrap();
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, vault);
+    frame(&mut app, &ctx, vec![]);
+    app.reload();
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.regions.is_empty() && app.dialog.is_none() && !app.file_changed);
+    assert!(app.vault.path.is_none());
+
+    let backup = dir.path().join("archive.txt");
+    fs::write(
+        &backup,
+        r#"SavedMinimapMarks=(Name="Base",Location=(X=0,Y=0,Z=0),MapName="Custom_WP")"#,
+    )
+    .unwrap();
+    app.vault.import(&backup).unwrap();
+    click(&mut app, &ctx, 491., 45.);
+    assert_eq!(app.tab, Tab::Collected);
+    click(&mut app, &ctx, 305., 263.);
+    assert_eq!(app.selected.len(), 1);
+    click(&mut app, &ctx, 276., 558.);
+    click(&mut app, &ctx, 450., 558.);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.vault.marks(Tab::Collected).len(), 1);
+    assert!(app.vault.path.is_none());
+    click(&mut app, &ctx, 400., 621.);
+    assert!(matches!(app.dialog, Some(Dialog::Settings)));
+}
+
+#[test]
 fn desktop_clicks_tabs_selection_copy_and_move_prompt() {
     let dir = tempfile::tempdir().unwrap();
     let mut vault = Vault::open(dir.path().into()).unwrap();
