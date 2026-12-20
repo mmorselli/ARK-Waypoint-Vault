@@ -1,6 +1,6 @@
 # Waypoint Vault
 
-A Windows desktop manager for **ARK Survival Ascended**. The app runs locally and includes the map artwork, SQLite and an English interface. You can move the executable without moving your data.
+A Windows desktop manager for **ARK Survival Ascended**. The app runs locally and includes the map artwork and SQLite. You can move the executable without moving your data.
 
 ## First use
 
