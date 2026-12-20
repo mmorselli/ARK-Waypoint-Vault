@@ -2,6 +2,8 @@
 
 A Windows desktop manager for **ARK Survival Ascended**. The app runs locally and includes the map artwork and SQLite. You can move the executable without moving your data.
 
+![Current tab showing two waypoints on The Island and their coordinates](docs/screenshots/current.png)
+
 ## First use
 
 1. Run `WaypointVault.exe` from the release folder, or `cargo run --release --locked` from source.
@@ -24,9 +26,13 @@ A Windows desktop manager for **ARK Survival Ascended**. The app runs locally an
 
 The collection works even when the game file is unavailable. Transfers are applied immediately. The app asks for confirmation before writing the game file or removing anything.
 
+![Collected tab showing six saved waypoints on The Island and their visibility settings](docs/screenshots/collected.png)
+
 ## Utility
 
 **Back up waypoints** saves all valid points from the configured game file, including hidden points, repeated entries and maps outside the current selection. Each click creates a separate waypoint-only INI. The history lists the newest backup first, with local time, source and waypoint count. **F5** refreshes the history and both waypoint lists.
+
+![Utility tab showing waypoint backup history, Merge and Overwrite options, and ZIP archives of game settings](docs/screenshots/utility.png)
 
 To restore, select a row under **Waypoint backups** and choose a mode.
 
