@@ -10,6 +10,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+pub mod presets;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Current,
@@ -85,6 +87,7 @@ impl Vault {
     pub fn open(root: PathBuf) -> Result<Self> {
         fs::create_dir_all(&root)?;
         let conn = Connection::open(root.join("waypoints.sqlite3"))?;
+        presets::init(&conn)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS marks(identity BLOB PRIMARY KEY, raw TEXT NOT NULL,

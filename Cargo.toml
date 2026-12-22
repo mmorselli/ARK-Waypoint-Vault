@@ -1,8 +1,8 @@
 [package]
 name = "waypoint-vault"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
-description = "Offline waypoint manager for ARK Survival Ascended"
+description = "Offline waypoint and graphics preset manager for ARK Survival Ascended"
 
 [dependencies]
 anyhow = "1"

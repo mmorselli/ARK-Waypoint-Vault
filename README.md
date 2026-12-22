@@ -1,6 +1,6 @@
 # Waypoint Vault
 
-A Windows desktop manager for **ARK Survival Ascended**. The app runs locally and includes the map artwork and SQLite. You can move the executable without moving your data.
+A Windows desktop manager for **ARK Survival Ascended** waypoints and graphics presets. The app runs locally and includes the map artwork and SQLite. You can move the executable without moving your data.
 
 ![Current tab showing two waypoints on The Island and their coordinates](docs/screenshots/current.png)
 
@@ -9,7 +9,7 @@ A Windows desktop manager for **ARK Survival Ascended**. The app runs locally an
 1. Run `WaypointVault.exe` from the release folder, or `cargo run --release --locked` from source.
 2. The app starts with no game file configured. In **Current**, click **Choose file** and select your `GameUserSettings.ini`. The app remembers your choice. To change it later, open **Settings → Choose game file**.
 3. Use **Utility → Back up waypoints** to save a dated copy of every map in **Current**. Use **Copy all** in the map sidebar to add the points to **Collected**, which starts empty. Both actions leave the game file untouched.
-4. **Close ARK before changing Current.** The game can replace its settings when it exits. Use **F5** to refresh both lists after playing.
+4. **Close ARK before changing Current or applying a preset.** The game can replace its settings when it exits. Use **F5** to refresh the app after playing.
 
 ## Everyday use
 
@@ -28,6 +28,20 @@ The collection works even when the game file is unavailable. Transfers are appli
 
 ![Collected tab showing six saved waypoints on The Island and their visibility settings](docs/screenshots/collected.png)
 
+## Preset
+
+1. Choose your graphics options in ARK, exit the game and press **F5** in Waypoint Vault. Open **Preset** to see how many supported settings were found in each file.
+2. Click **Save current**, enter a unique name and click **Save**. This stores the supported values from `GameUserSettings.ini` and the optional `Engine.ini` in the same folder. It leaves both files untouched.
+3. Select a saved preset to compare its values with the current files. **Changes only** filters the preview. Click **Apply preset**, review the destination and the number of changes per file, then confirm. **Rename** and **Delete** only affect the local preset library.
+
+![Preset showing changes to resolution, quality and fog in both game files](docs/screenshots/preset.png)
+
+Presets cover resolution, frame rate, upscaling, HDR, quality groups, lighting, foliage and other rendering effects. Only [explicitly supported file, section and key combinations](src/ini/graphics.rs) with recognized values are saved and applied. Server rules, audio, waypoints, unknown options and settings absent from the preset stay as they are. Console commands entered during play can only be captured if they are written to a supported INI entry.
+
+Applying a preset edits individual values, keeping comments, formatting and file encoding. For repeated scalar keys in a section, the last assignment is used. **Missing** entries are added in their saved sections. The app creates `Engine.ini` only when a preset supplies settings for it. If an existing value cannot be safely edited or a file changes after the preview, the operation stops. Check the files and press **F5** before retrying.
+
+Before replacing existing files, the app archives the originals in a ZIP under **Utility → Game settings**. These automatic ZIPs contain only the files being changed. For a quick way to switch back, save the current settings as another preset first.
+
 ## Utility
 
 **Back up waypoints** saves all valid points from the configured game file, including hidden points, repeated entries and maps outside the current selection. Each click creates a separate waypoint-only INI. The history lists the newest backup first, with local time, source and waypoint count. **F5** refreshes the history and both waypoint lists.
@@ -39,7 +53,7 @@ To restore, select a row under **Waypoint backups** and choose a mode.
 * **Merge** adds missing waypoints and keeps the current version of each match.
 * **Overwrite** replaces all valid waypoints across all maps with the saved list in its original order, including repeated entries.
 
-Click **Restore** and check the source and destination before confirming. Both modes preserve other settings, malformed lines and **Collected**. Before any change to the game file, the app saves a complete copy of the original INI. To undo a restore, select that **Automatic** entry and use **Overwrite**.
+Click **Restore** and check the source and destination before confirming. Both modes preserve other settings, malformed lines and **Collected**. Before a waypoint change to the game file, the app saves a complete copy of the original INI. To undo a waypoint restore, select that **Automatic** entry and use **Overwrite**.
 
 **Create ZIP** saves every INI file directly inside the folder containing the selected game file. It includes uppercase extensions and skips subfolders. Each ZIP appears in the separate **Game settings** history. Use **Open data folder** and open `Backups` to access the archives. **Open game settings folder** opens the directory containing the configured INI.
 
@@ -54,7 +68,7 @@ Click **Restore** and check the source and destination before confirming. Both m
 
 ## Storage and recovery
 
-* The database and remembered path are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
+* The waypoint collection, graphics presets and remembered path are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
 * All backups are kept in `%LOCALAPPDATA%\WaypointVault\Backups` until you remove them. The file prefixes are `Waypoints-` for manual waypoint backups, `GameUserSettings-` for automatic copies and `GameSettings-` for ZIP archives. Leave the UTC timestamp and item count in the filename so the app can list each backup.
 * Automatic INIs and ZIP files contain other game settings. Keep them private. Use waypoint-only backups or exports for sharing.
 * Active-file writes check for external changes, validate the revised document and use a temporary file in the same folder. A failed transfer can leave an extra copy at the destination. Refresh before retrying.

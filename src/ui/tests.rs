@@ -27,6 +27,92 @@ fn click(app: &mut App, ctx: &Context, x: f32, y: f32) {
     frame(app, ctx, vec![]);
 }
 
+fn accept(app: &mut App, ctx: &Context) {
+    frame(app, ctx, vec![]);
+    let popup = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
+    click(app, ctx, popup.right() - 70., popup.bottom() - 40.);
+}
+
+#[test]
+fn graphics_preset_dialogs_save_rename_preview_apply_and_delete() {
+    use crate::ini::GAME_SECTION;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("GameUserSettings.ini");
+    let engine = dir.path().join("Engine.ini");
+    fs::write(&path, format!("{GAME_SECTION}\nGamma1=2")).unwrap();
+    fs::write(&engine, "[SystemSettings]\nr.Fog=1").unwrap();
+    let mut vault = Vault::open(dir.path().into()).unwrap();
+    let ctx = Context::default();
+    vault.choose(path.clone()).unwrap();
+    let mut app = App::new(&ctx, vault);
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, 715., 40.);
+    assert!(matches!(app.page, Page::Preset(_)));
+    click(&mut app, &ctx, 305., 130.);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Preset(PresetAction::Save))
+    ));
+    assert!(app.vault.presets().unwrap().is_empty());
+    frame(&mut app, &ctx, vec![Event::Text("High detail".into())]);
+    accept(&mut app, &ctx);
+    assert!(app.dialog.is_none());
+    assert_eq!(app.vault.presets().unwrap()[0].name, "High detail");
+    click(&mut app, &ctx, 305., 130.);
+    frame(&mut app, &ctx, vec![Event::Text("high DETAIL".into())]);
+    accept(&mut app, &ctx);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Preset(PresetAction::Save))
+    ));
+    click(&mut app, &ctx, 60., 170.);
+    assert!(app.dialog.is_none());
+    click(&mut app, &ctx, 110., 544.);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Preset(PresetAction::Rename))
+    ));
+    frame(&mut app, &ctx, vec![Event::Text("Foggy".into())]);
+    accept(&mut app, &ctx);
+    assert_eq!(app.vault.presets().unwrap()[0].name, "Foggy");
+    click(&mut app, &ctx, 900., 546.);
+    assert!(app.dialog.is_none(), "Matching preset requires no write");
+    fs::write(&engine, "[SystemSettings]\nr.Fog=0\nr.New=5").unwrap();
+    app.next_check = Instant::now();
+    frame(&mut app, &ctx, vec![]);
+    assert!(app.file_changed);
+    fs::write(&path, format!("{GAME_SECTION}\nGamma1=4\nExtra=9")).unwrap();
+    app.reload();
+    click(&mut app, &ctx, 900., 130.);
+    click(&mut app, &ctx, 900., 546.);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Preset(PresetAction::Apply))
+    ));
+    click(&mut app, &ctx, 60., 170.);
+    assert!(!app.vault.backups().exists());
+    click(&mut app, &ctx, 900., 546.);
+    accept(&mut app, &ctx);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        format!("{GAME_SECTION}\nGamma1=2\nExtra=9")
+    );
+    assert_eq!(
+        fs::read_to_string(&engine).unwrap(),
+        "[SystemSettings]\nr.Fog=1\nr.New=5"
+    );
+    click(&mut app, &ctx, 295., 544.);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Preset(PresetAction::Delete))
+    ));
+    assert_eq!(app.vault.presets().unwrap().len(), 1);
+    accept(&mut app, &ctx);
+    assert!(app.vault.presets().unwrap().is_empty());
+    click(&mut app, &ctx, 320., 40.);
+    assert!(matches!(app.page, Page::Waypoints));
+}
+
 #[test]
 fn first_launch_allows_collection_use_without_a_game_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -39,7 +125,7 @@ fn first_launch_allows_collection_use_without_a_game_file() {
     assert!(app.regions.is_empty() && app.dialog.is_none() && !app.file_changed);
     assert!(app.vault.path.is_none());
     click(&mut app, &ctx, 650., 42.);
-    assert!(app.utility.is_some());
+    assert!(matches!(app.page, Page::Utility(_)));
     click(&mut app, &ctx, 455., 136.);
     click(&mut app, &ctx, 915., 133.);
     click(&mut app, &ctx, 465., 543.);
@@ -106,13 +192,13 @@ fn utility_selects_a_previous_backup_and_confirms_before_restoring() {
     frame(&mut app, &ctx, vec![]);
     let popup = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
     click(&mut app, &ctx, popup.right() - 70., popup.bottom() - 40.);
-    assert!(app.dialog.is_none() && app.utility.is_none());
+    assert!(app.dialog.is_none() && matches!(app.page, Page::Waypoints));
     assert_eq!(app.tab, Tab::Current);
     assert_eq!(app.regions.len(), 2);
     assert_eq!(fs::read_to_string(&path).unwrap(), old);
     click(&mut app, &ctx, 650., 42.);
     click(&mut app, &ctx, 683., 420.);
-    assert!(app.utility.is_none());
+    assert!(matches!(app.page, Page::Waypoints));
     assert_eq!(app.tab, Tab::Collected);
     assert_eq!(app.vault.marks(Tab::Collected)[0].raw, new);
     assert_eq!(fs::read_to_string(&path).unwrap(), old);

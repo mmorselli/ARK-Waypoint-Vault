@@ -128,6 +128,10 @@ pub fn zip_settings(folder: &Path, backups: &Path) -> Result<Backup> {
         folder.display()
     );
     files.sort();
+    zip_files(&files, backups)
+}
+
+pub fn zip_files(files: &[PathBuf], backups: &Path) -> Result<Backup> {
     create(backups, Kind::Settings, files.len(), |file| {
         let mut zip = ZipWriter::new(file);
         for path in files {
@@ -135,7 +139,7 @@ pub fn zip_settings(folder: &Path, backups: &Path) -> Result<Backup> {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .context("Invalid INI filename")?;
-            let mut input = File::open(&path).with_context(|| format!("Cannot open {name}"))?;
+            let mut input = File::open(path).with_context(|| format!("Cannot open {name}"))?;
             let metadata = input.metadata()?;
             let modified: DateTime<Local> = metadata.modified()?.into();
             let time = zip::DateTime::from_date_and_time(

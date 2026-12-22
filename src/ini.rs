@@ -9,6 +9,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
+pub mod graphics;
+
 pub const GAME_SECTION: &str = "[/Script/ShooterGame.ShooterGameUserSettings]";
 pub const MAX_SIZE: u64 = 64 * 1024 * 1024;
 
@@ -115,6 +117,7 @@ impl Document {
                     .lines
                     .iter()
                     .any(|s| s.trim().eq_ignore_ascii_case(GAME_SECTION))
+                || self.has_game_graphics()
                 || self.lines.iter().all(|l| l.trim().is_empty()),
             "No usable waypoints or ARK settings section found. Choose an ARK configuration file."
         );
@@ -133,6 +136,19 @@ impl Document {
         Ok(())
     }
 
+    fn line_ending(&self) -> &'static str {
+        if self
+            .lines
+            .iter()
+            .find(|s| s.ends_with('\n'))
+            .is_some_and(|s| !s.ends_with("\r\n"))
+        {
+            "\n"
+        } else {
+            "\r\n"
+        }
+    }
+
     fn rewrite(&self, remove: &[usize], add: &[Mark]) -> Result<Self> {
         let removed = remove
             .iter()
@@ -143,16 +159,7 @@ impl Document {
                     .context("Reload the waypoint list")
             })
             .collect::<Result<HashSet<_>>>()?;
-        let eol = if self
-            .lines
-            .iter()
-            .find(|s| s.ends_with('\n'))
-            .is_some_and(|s| !s.ends_with("\r\n"))
-        {
-            "\n"
-        } else {
-            "\r\n"
-        };
+        let eol = self.line_ending();
         let section = self
             .lines
             .iter()
@@ -198,6 +205,35 @@ impl Document {
         Ok(result)
     }
 
+    pub fn stage(&self, path: &Path) -> Result<NamedTempFile> {
+        match fs::symlink_metadata(path) {
+            Ok(meta) => {
+                ensure!(
+                    meta.is_file(),
+                    "Choose a regular file instead of a link or folder."
+                );
+                ensure!(
+                    !meta.permissions().readonly(),
+                    "{} is read-only.",
+                    path.display()
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        let mut temp = NamedTempFile::new_in(path.parent().context("Missing INI folder")?)?;
+        temp.write_all(&self.bytes)?;
+        temp.as_file().sync_all()?;
+        Ok(temp)
+    }
+
+    pub fn replace(&self, path: &Path, temp: NamedTempFile) -> Result<()> {
+        self.unchanged(path)?;
+        temp.persist(path)
+            .context("Could not replace the INI. Close ARK and check write permissions.")?;
+        Ok(())
+    }
+
     pub fn save(
         &mut self,
         path: &Path,
@@ -209,26 +245,13 @@ impl Document {
         if remove.is_empty() && add.is_empty() {
             return Ok(None);
         }
-        ensure!(
-            !fs::symlink_metadata(path)?.file_type().is_symlink(),
-            "Choose the original file instead of a symbolic link."
-        );
-        ensure!(
-            !fs::metadata(path)?.permissions().readonly(),
-            "The game file is read-only."
-        );
         let updated = self.rewrite(remove, add)?;
-        let mut temp = NamedTempFile::new_in(path.parent().context("Missing INI folder")?)?;
-        temp.write_all(&updated.bytes)?;
-        temp.as_file().sync_all()?;
-
+        let temp = updated.stage(path)?;
         let backup = backup::create(backups, backup::Kind::Automatic, self.marks.len(), |file| {
             file.write_all(&self.bytes)?;
             Ok(())
         })?;
-        self.unchanged(path)?;
-        temp.persist(path)
-            .context("Could not replace the INI. Close ARK and check write permissions.")?;
+        self.replace(path, temp)?;
         *self = updated;
         Ok(Some(backup.path))
     }
@@ -259,6 +282,35 @@ mod tests {
                 "[Custom Cosmetics]\r\n; keep è\n{GAME_SECTION}\r\nSavedMinimapMarks=broken\r\n{W}\r\n{alt}\r\n[Other]\nX=1"
             );
             assert_eq!(new.bytes, enc.encode(&expected));
+        }
+    }
+
+    #[test]
+    fn graphics_only_replaces_the_effective_token_in_every_encoding() {
+        use super::graphics::GAME;
+        let preset = Document::parse(
+            format!("{GAME_SECTION}\nGamma1=2.200000\nbDisableBloom=True\n").into_bytes(),
+        )
+        .unwrap()
+        .graphics(GAME);
+        for encoding in [
+            Encoding::Utf8,
+            Encoding::Bom,
+            Encoding::Utf16(true),
+            Encoding::Utf16(false),
+        ] {
+            let original = format!(
+                "{GAME_SECTION}\r\n; keep è\nGamma1=9\n{W}\r\nSavedMinimapMarks=broken\n\
+                 [Other]\nGamma1=8\n {GAME_SECTION} ; duplicate\r\n  gamma1  =  \"4.0\"  ; comment\n\
+                 +Gamma1=55\n#bDisableBloom=0\nbDisableBloom = False\t// end"
+            );
+            let doc = Document::parse(encoding.encode(&original)).unwrap();
+            let updated = doc.with_graphics(GAME, &preset).unwrap().unwrap();
+            let expected = original
+                .replace("\"4.0\"", "\"2.200000\"")
+                .replace("= False\t", "= True\t");
+            assert_eq!(updated.bytes, encoding.encode(&expected));
+            assert!(updated.with_graphics(GAME, &preset).unwrap().is_none());
         }
     }
 

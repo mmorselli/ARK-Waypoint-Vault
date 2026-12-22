@@ -1,6 +1,7 @@
 mod chart;
 mod dialogs;
 mod list;
+mod preset;
 mod style;
 #[cfg(test)]
 mod tests;
@@ -14,6 +15,7 @@ use crate::{
 use anyhow::Result;
 use chart::Chart;
 use eframe::egui::*;
+use preset::{PresetAction, PresetPage};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use style::*;
@@ -39,13 +41,20 @@ enum Dialog {
     Details(usize),
     Confirm(Action, Vec<usize>),
     Restore(Backup, RestoreMode),
+    Preset(PresetAction),
     Message(String, String),
+}
+
+enum Page {
+    Waypoints,
+    Utility(Utility),
+    Preset(Box<PresetPage>),
 }
 
 pub struct App {
     vault: Vault,
     tab: Tab,
-    utility: Option<Utility>,
+    page: Page,
     regions: Vec<Region>,
     map: usize,
     chart: Chart,
@@ -85,7 +94,7 @@ impl App {
         let mut app = Self {
             vault,
             tab: Tab::Current,
-            utility: None,
+            page: Page::Waypoints,
             regions: vec![],
             map: 0,
             chart: Chart::default(),
@@ -205,53 +214,71 @@ impl App {
             mono(11.5),
             MUTED,
         );
-        let start = (r.width() * 0.22).clamp(267., 338.);
-        for (i, (tab, label, icon)) in [
-            (Some(Tab::Current), "Current", PIN),
-            (Some(Tab::Collected), "Collected", FOLDER),
-            (None, "Utility", TOOLS),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let x = start + 164. * i as f32;
-            let width = if tab.is_some() { 160. } else { 107. };
-            let b = rect(x, r.top(), width, r.height());
-            let res = hit(ui, b, label);
-            if res.clicked() {
-                if let Some(tab) = tab {
-                    self.utility = None;
-                    if self.tab != tab {
-                        self.tab = tab;
-                        self.rebuild();
-                    }
+        let mut x = (r.width() * 0.22).clamp(258., 338.);
+        let mut tab_button =
+            |label: &str, icon: &str, active: bool, width: f32, count: Option<usize>| {
+                let b = rect(x, r.top(), width, r.height());
+                let res = hit(ui, b, label);
+                let c = if active {
+                    MINT
+                } else if res.hovered() {
+                    TEXT
                 } else {
-                    self.show_utility();
+                    MUTED
+                };
+                glyph(&p, pos2(x + 20., y), icon, 17., c);
+                txt(&p, pos2(x + 37., y - 1.), label, strong(17.), c);
+                if let Some(count) = count {
+                    let at = pos2(b.right() - 29., y);
+                    p.rect_filled(
+                        box_at(at, if count > 99 { 39. } else { 30. }, 22.),
+                        7,
+                        if active { ACTIVE } else { FAINT },
+                    );
+                    center(&p, at, &count.to_string(), mono(13.), c);
+                }
+                if active {
+                    p.rect_filled(rect(x + 4., r.bottom() - 3., width - 11., 3.), 1, MINT);
+                }
+                x += width;
+                res.clicked()
+            };
+        for (tab, label, icon, width) in [
+            (Tab::Current, "Current", PIN, 149.),
+            (Tab::Collected, "Collected", FOLDER, 164.),
+        ] {
+            let active = matches!(self.page, Page::Waypoints) && self.tab == tab;
+            if tab_button(
+                label,
+                icon,
+                active,
+                width,
+                Some(self.vault.marks(tab).len()),
+            ) {
+                self.page = Page::Waypoints;
+                if self.tab != tab {
+                    self.tab = tab;
+                    self.rebuild();
                 }
             }
-            let active = self.utility.is_none().then_some(self.tab) == tab;
-            let c = if active {
-                MINT
-            } else if res.hovered() {
-                TEXT
-            } else {
-                MUTED
-            };
-            glyph(&p, pos2(x + 20., y), icon, 17., c);
-            txt(&p, pos2(x + 37., y - 1.), label, strong(17.), c);
-            if let Some(tab) = tab {
-                let count = self.vault.marks(tab).len();
-                let at = pos2(x + if i == 0 { 118. } else { 132. }, y);
-                p.rect_filled(
-                    box_at(at, if count > 99 { 39. } else { 30. }, 22.),
-                    7,
-                    if active { ACTIVE } else { FAINT },
-                );
-                center(&p, at, &count.to_string(), mono(13.), c);
-            }
-            if active {
-                p.rect_filled(rect(x + 4., r.bottom() - 3., width - 11., 3.), 1, MINT);
-            }
+        }
+        if tab_button(
+            "Utility",
+            TOOLS,
+            matches!(self.page, Page::Utility(_)),
+            102.,
+            None,
+        ) {
+            self.show_utility();
+        }
+        if tab_button(
+            "Preset",
+            "\u{E7F4}",
+            matches!(self.page, Page::Preset(_)),
+            105.,
+            None,
+        ) {
+            self.show_presets();
         }
         let x = r.right() - 24.;
         if button(
@@ -262,7 +289,7 @@ impl App {
             "",
             Kind::Quiet,
         )
-        .on_hover_text("Reload waypoints and backup history  •  F5")
+        .on_hover_text("Reload game settings, waypoints and history  •  F5")
         .clicked()
         {
             self.reload();
@@ -427,7 +454,7 @@ impl App {
             txt(
                 &p,
                 pos2(47., y),
-                "Game file changed on disk. Click to reload or press F5 before transferring waypoints.",
+                "Game settings changed on disk. Click to reload or press F5 before continuing.",
                 strong(14.),
                 AMBER,
             );
@@ -563,9 +590,10 @@ impl App {
     }
 
     fn view(&mut self, ui: &mut Ui, r: Rect) {
-        if self.utility.is_some() {
-            self.utility_view(ui, r);
-            return;
+        match self.page {
+            Page::Utility(_) => return self.utility_view(ui, r),
+            Page::Preset(_) => return self.preset_view(ui, r),
+            Page::Waypoints => (),
         }
         let side = (r.width() * 0.16).clamp(178., 236.);
         if !self.chart.expanded {
@@ -634,7 +662,8 @@ impl App {
                     .doc
                     .as_ref()
                     .zip(self.vault.path.as_deref())
-                    .is_some_and(|(doc, path)| doc.unchanged(path).is_err());
+                    .is_some_and(|(doc, path)| doc.unchanged(path).is_err())
+                    || matches!(&self.page, Page::Preset(page) if page.engine_changed());
                 self.next_check = now + Duration::from_secs(3);
             }
             ctx.request_repaint_after(self.next_check.saturating_duration_since(now));

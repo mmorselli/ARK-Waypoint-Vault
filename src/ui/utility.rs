@@ -18,7 +18,7 @@ impl App {
                 (utility.archives, utility.waypoints) = entries
                     .into_iter()
                     .partition(|b| b.kind == BackupKind::Settings);
-                if let Some(previous) = &self.utility
+                if let Page::Utility(previous) = &self.page
                     && let Some(selected) = previous.waypoints.get(previous.selected)
                     && let Some(index) = utility
                         .waypoints
@@ -31,7 +31,7 @@ impl App {
             }
             Err(e) => self.error(e),
         }
-        self.utility = Some(utility);
+        self.page = Page::Utility(utility);
     }
 
     pub(super) fn utility_view(&mut self, ui: &mut Ui, r: Rect) {
@@ -83,7 +83,9 @@ impl App {
         )
         .on_hover_text("Save a new ZIP in Backups. Subfolders are excluded.");
 
-        let utility = self.utility.as_mut().unwrap();
+        let Page::Utility(utility) = &mut self.page else {
+            return;
+        };
         let mut history = left;
         history.max.y -= 153.;
         rows(ui, history, &utility.waypoints, Some(&mut utility.selected));

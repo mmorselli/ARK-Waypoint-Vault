@@ -19,8 +19,10 @@ impl App {
             return;
         }
         self.rebuild();
-        if self.utility.is_some() {
-            self.show_utility();
+        match self.page {
+            Page::Utility(_) => self.show_utility(),
+            Page::Preset(_) => self.show_presets(),
+            Page::Waypoints => (),
         }
         if let Some(reason) = &self.vault.load_error {
             self.dialog = Some(Dialog::Message(
@@ -28,7 +30,7 @@ impl App {
                 reason.clone(),
             ));
         } else {
-            self.notify("Waypoints reloaded".into());
+            self.notify("Reloaded game settings and waypoints".into());
         }
     }
     pub(super) fn choose(&mut self) {
@@ -41,9 +43,13 @@ impl App {
         match self.vault.choose(file) {
             Ok(()) => {
                 self.file_changed = false;
-                self.utility = None;
                 self.tab = Tab::Current;
                 self.rebuild();
+                if matches!(self.page, Page::Preset(_)) {
+                    self.show_presets();
+                } else {
+                    self.page = Page::Waypoints;
+                }
                 self.notify("Game file connected".into());
             }
             Err(e) => self.error(e),
@@ -60,7 +66,7 @@ impl App {
     pub(super) fn import_file(&mut self, file: &Path) {
         match self.vault.import(file) {
             Ok(r) => {
-                self.utility = None;
+                self.page = Page::Waypoints;
                 self.tab = Tab::Collected;
                 self.rebuild();
                 self.dialog = Some(Dialog::Message(
@@ -131,7 +137,7 @@ impl App {
         }
     }
 
-    fn dialog_body(&self, ui: &mut Ui, dialog: &Dialog) -> Option<Choice> {
+    fn dialog_body(&mut self, ui: &mut Ui, dialog: &Dialog) -> Option<Choice> {
         let mut choice = None;
         match dialog {
             Dialog::Settings => {
@@ -180,6 +186,13 @@ impl App {
                         "https://creativecommons.org/licenses/by-nc-sa/4.0/",
                     );
                 });
+            }
+            Dialog::Preset(action) => {
+                if let Page::Preset(page) = &mut self.page
+                    && page.dialog(ui, *action, &self.vault)
+                {
+                    choice = Some(Choice::Accept);
+                }
             }
             Dialog::Restore(backup, mode) => {
                 let saved = quantity(backup.count, "saved waypoint");
@@ -295,6 +308,7 @@ impl App {
                 Dialog::Settings => ("Settings", "Done", false),
                 Dialog::Details(_) => ("Waypoint details", "Done", false),
                 Dialog::Message(title, _) => (&**title, "OK", false),
+                Dialog::Preset(action) => action.labels(),
                 Dialog::Restore(_, RestoreMode::Merge) => ("Restore to Current", "Merge", false),
                 Dialog::Restore(_, RestoreMode::Overwrite) => {
                     ("Restore to Current", "Overwrite", true)
@@ -313,26 +327,36 @@ impl App {
                 .inner;
             ui.add_space(6.);
             let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.), Sense::hover());
-            if matches!(dialog, Dialog::Confirm(..) | Dialog::Restore(..))
-                && button(
-                    ui,
-                    rect(area.right() - 225., area.top(), 102., 38.),
-                    "cancel",
-                    "",
-                    "Cancel",
-                    Kind::Normal,
-                )
-                .clicked()
+            if matches!(
+                dialog,
+                Dialog::Confirm(..) | Dialog::Restore(..) | Dialog::Preset(_)
+            ) && button(
+                ui,
+                rect(area.right() - 225., area.top(), 102., 38.),
+                "cancel",
+                "",
+                "Cancel",
+                Kind::Normal,
+            )
+            .clicked()
             {
                 choice = Some(Choice::Cancel);
             }
+            let enabled = match (&dialog, &self.page) {
+                (Dialog::Preset(action), Page::Preset(page)) => {
+                    page.can_submit(*action, self.file_changed)
+                }
+                _ => true,
+            };
             if button(
                 ui,
                 rect(area.right() - 112., area.top(), 112., 38.),
                 "accept",
                 "",
                 accept,
-                if destructive {
+                if !enabled {
+                    Kind::Disabled
+                } else if destructive {
                     Kind::Danger
                 } else {
                     Kind::Primary
@@ -342,7 +366,7 @@ impl App {
             {
                 choice = Some(Choice::Accept);
             }
-            choice
+            choice.filter(|c| enabled || !matches!(c, Choice::Accept))
         });
         if result.should_close() {
             self.dialog = None;
@@ -353,9 +377,10 @@ impl App {
             match choice {
                 Choice::Accept => match dialog {
                     Dialog::Confirm(action, ids) => self.perform(self.tab, action, ids),
+                    Dialog::Preset(action) => self.perform_preset(action),
                     Dialog::Restore(backup, mode) => match self.vault.restore(&backup, mode) {
                         Ok(report) => {
-                            self.utility = None;
+                            self.page = Page::Waypoints;
                             self.tab = Tab::Current;
                             self.file_changed = false;
                             self.rebuild();
