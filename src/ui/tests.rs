@@ -151,18 +151,62 @@ fn first_launch_allows_collection_use_without_a_game_file() {
     assert!(matches!(app.dialog, Some(Dialog::Settings)));
 }
 
+fn open_barrier(app: &mut App, ctx: &Context) -> Rect {
+    frame(app, ctx, vec![]);
+    click(app, ctx, 650., 42.);
+    click(app, ctx, 205., 532.);
+    assert!(matches!(app.dialog, Some(Dialog::Barrier)));
+    frame(app, ctx, vec![]);
+    ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap())
+}
+
+#[test]
+fn barrier_day_arrows_and_typed_values_survive_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || {
+        let ctx = Context::default();
+        let mut app = App::new(&ctx, Vault::open(dir.path().into()).unwrap());
+        let popup = open_barrier(&mut app, &ctx);
+        (app, ctx, popup)
+    };
+    let (mut app, ctx, popup) = start();
+    assert_eq!(app.barrier.day, "10");
+    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
+    frame(&mut app, &ctx, vec![Event::Text("11".into())]);
+    drop(app);
+
+    let (mut app, ctx, popup) = start();
+    assert_eq!(app.barrier.day, "11");
+    assert!(app.barrier.status().unwrap().open);
+    let x = popup.center().x - 22.;
+    click(&mut app, &ctx, x, popup.top() + 102.);
+    assert_eq!(app.barrier.day, "12");
+    assert!(!app.barrier.status().unwrap().open);
+    click(&mut app, &ctx, x, popup.top() + 119.);
+    assert_eq!(app.barrier.day, "11");
+    click(&mut app, &ctx, x, popup.top() + 102.);
+    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
+    frame(&mut app, &ctx, vec![Event::Text("-1".into())]);
+    assert!(app.barrier.status().is_err());
+    accept(&mut app, &ctx);
+    drop(app);
+
+    let (mut app, ctx, popup) = start();
+    assert_eq!(app.barrier.day, "12");
+    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
+    frame(&mut app, &ctx, vec![Event::Text("0".into())]);
+    click(&mut app, &ctx, x, popup.top() + 119.);
+    assert_eq!(app.barrier.day, "0");
+    assert_eq!(app.barrier.time, "12:00");
+}
+
 #[test]
 fn barrier_updates_in_utility_without_a_game_file() {
     let dir = tempfile::tempdir().unwrap();
     let vault = Vault::open(dir.path().into()).unwrap();
     let ctx = Context::default();
     let mut app = App::new(&ctx, vault);
-    frame(&mut app, &ctx, vec![]);
-    click(&mut app, &ctx, 650., 42.);
-    click(&mut app, &ctx, 205., 532.);
-    assert!(matches!(app.dialog, Some(Dialog::Barrier)));
-    frame(&mut app, &ctx, vec![]);
-    let popup = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
+    let popup = open_barrier(&mut app, &ctx);
     click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
     frame(&mut app, &ctx, vec![Event::Text("12".into())]);
     click(&mut app, &ctx, popup.right() - 90., popup.top() + 110.);

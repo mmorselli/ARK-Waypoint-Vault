@@ -25,13 +25,14 @@ pub(super) fn launcher(ui: &mut Ui, area: Rect) -> Response {
     response
 }
 
-fn input(ui: &mut Ui, label: &str, value: &mut String) {
+fn input(ui: &mut Ui, label: &str, value: &mut String) -> Rect {
     ui.spacing_mut().item_spacing.y = 5.;
     let caption = ui.colored_label(MUTED, label);
+    let margin = Margin::symmetric(10, 7);
     let mut edit = TextEdit::singleline(value)
         .id_salt(label)
         .font(mono(17.))
-        .margin(Margin::symmetric(10, 7))
+        .margin(margin)
         .desired_width(f32::INFINITY)
         .show(ui);
     if edit.response.gained_focus() {
@@ -42,12 +43,39 @@ fn input(ui: &mut Ui, label: &str, value: &mut String) {
         edit.state.cursor.set_char_range(Some(range));
         edit.state.store(ui.ctx(), edit.response.id);
     }
-    edit.response.labelled_by(caption.id);
+    edit.response.labelled_by(caption.id).rect + margin
+}
+
+fn day_input(ui: &mut Ui, calculator: &mut Calculator) {
+    let field = ui
+        .scope(|ui| {
+            ui.set_width(ui.available_width() - 40.);
+            input(ui, "In-game day", &mut calculator.day)
+        })
+        .inner;
+    let arrows = rect(field.right() + 4., field.top(), 36., field.height());
+    let (up, down) = arrows.split_top_bottom_at_fraction(0.5);
+    let day = calculator.day_number();
+    for (area, icon, hint, step) in [
+        (up, "\u{E70E}", "Next day", 1),
+        (down, "\u{E70D}", "Previous day", -1),
+    ] {
+        let next = day.and_then(|n| n.checked_add_signed(step));
+        let kind = Kind::Normal.enabled(next.is_some());
+        if button(ui, area, hint, icon, "", kind)
+            .on_hover_text(hint)
+            .clicked()
+            && let Some(next) = next
+        {
+            calculator.day = next.to_string();
+            ui.ctx().request_repaint();
+        }
+    }
 }
 
 pub(super) fn show(ui: &mut Ui, calculator: &mut Calculator) {
     ui.columns(2, |cols| {
-        input(&mut cols[0], "In-game day", &mut calculator.day);
+        day_input(&mut cols[0], calculator);
         input(&mut cols[1], "In-game time (HH:MM)", &mut calculator.time);
     });
     ui.collapsing("Server settings (optional)", |ui| {

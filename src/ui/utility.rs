@@ -100,6 +100,7 @@ impl App {
         let folder = folder_controls(ui, folders, &self.vault);
 
         if barrier::launcher(ui, calculator).clicked() {
+            self.barrier.day = self.vault.barrier_day.to_string();
             self.dialog = Some(Dialog::Barrier);
         } else if save.clicked() {
             match self.vault.backup_waypoints() {

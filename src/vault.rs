@@ -78,6 +78,7 @@ pub struct Vault {
     conn: Connection,
     pub root: PathBuf,
     pub path: Option<PathBuf>,
+    pub barrier_day: u32,
     pub doc: Option<Document>,
     pub load_error: Option<String>,
     library: Vec<Mark>,
@@ -93,21 +94,36 @@ impl Vault {
             CREATE TABLE IF NOT EXISTS marks(identity BLOB PRIMARY KEY, raw TEXT NOT NULL,
             saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);",
         )?;
-        let path: Option<String> = conn
-            .query_row("SELECT value FROM settings WHERE key='ini'", [], |r| {
-                r.get(0)
+        let setting = |key: &str| {
+            conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| {
+                r.get::<_, String>(0)
             })
-            .optional()?;
+            .optional()
+        };
+        let path = setting("ini")?;
+        let barrier_day = setting("barrier_day")?
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(crate::barrier::DEFAULT_DAY);
         let mut vault = Self {
             conn,
             root,
             path: path.filter(|s| !s.trim().is_empty()).map(PathBuf::from),
+            barrier_day,
             doc: None,
             load_error: None,
             library: vec![],
         };
         vault.reload()?;
         Ok(vault)
+    }
+
+    pub fn set_barrier_day(&mut self, day: u32) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('barrier_day', ?1)",
+            [day],
+        )?;
+        self.barrier_day = day;
+        Ok(())
     }
 
     pub fn backups(&self) -> PathBuf {

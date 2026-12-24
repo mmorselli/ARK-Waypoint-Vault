@@ -1,5 +1,7 @@
 use chrono::{NaiveTime, Timelike};
 
+pub const DEFAULT_DAY: u32 = 10;
+
 pub struct Calculator {
     pub day: String,
     pub time: String,
@@ -16,7 +18,7 @@ pub struct Server {
 impl Default for Calculator {
     fn default() -> Self {
         Self {
-            day: "10".into(),
+            day: DEFAULT_DAY.to_string(),
             time: "12:00".into(),
             server: Server::default(),
         }
@@ -53,12 +55,14 @@ fn decimal(input: &str) -> Option<f64> {
 }
 
 impl Calculator {
+    pub fn day_number(&self) -> Option<u32> {
+        self.day.trim().parse().ok()
+    }
+
     pub fn status(&self) -> Result<Status, &'static str> {
         let day = self
-            .day
-            .trim()
-            .parse::<u32>()
-            .map_err(|_| "Enter a whole day number starting at 0.")?;
+            .day_number()
+            .ok_or("Enter a whole day number starting at 0.")?;
         let time = NaiveTime::parse_from_str(self.time.trim(), "%H:%M")
             .map_err(|_| "Enter a time from 00:00 to 23:59.")?;
         let period = decimal(&self.server.period)

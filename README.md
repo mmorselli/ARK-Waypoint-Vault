@@ -61,9 +61,11 @@ Click **Restore** and check the source and destination before confirming. Both m
 
 Open the [barrier calculator](docs/screenshots/barrier.png) at the bottom left of **Utility**. Enter the in-game day and time (`HH:MM`) to see whether the barrier is open, when it will next open or close, and how much time remains in-game and in real life. The result updates as you type. No game file is required.
 
+Use the arrows beside **In-game day** to go forward or back one day. The app remembers the last valid day even after a restart. The time and server settings are kept for the current session.
+
 The v104.5 defaults use a 3-day cycle, with the barrier open for 1.75 days and an opening at day 4, 12:00. One game day takes 60 real minutes. At day 10, 12:00, for example, the barrier is open and closes on day 12 at 06:00, in 1 hour and 45 real minutes.
 
-Expand **Server settings** to adjust the cycle, open duration, reference opening or real minutes per game day. Use a period or comma for decimals. **Reset defaults** restores the four server values and keeps your day and time. The calculator remembers your inputs until you exit the app.
+Expand **Server settings** to adjust the cycle, open duration, reference opening or real minutes per game day. Use a period or comma for decimals. **Reset defaults** restores the four server values and keeps your day and time.
 
 ## Map and list
 
@@ -76,7 +78,7 @@ Expand **Server settings** to adjust the cycle, open duration, reference opening
 
 ## Storage and recovery
 
-* The waypoint collection, graphics presets and remembered path are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
+* The waypoint collection, graphics presets, remembered path and last barrier calculator day are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
 * All backups are kept in `%LOCALAPPDATA%\WaypointVault\Backups` until you remove them. The file prefixes are `Waypoints-` for manual waypoint backups, `GameUserSettings-` for automatic copies and `GameSettings-` for ZIP archives. Leave the UTC timestamp and item count in the filename so the app can list each backup.
 * Automatic INIs and ZIP files contain other game settings. Keep them private. Use waypoint-only backups or exports for sharing.
 * Active-file writes check for external changes, validate the revised document and use a temporary file in the same folder. A failed transfer can leave an extra copy at the destination. Refresh before retrying.

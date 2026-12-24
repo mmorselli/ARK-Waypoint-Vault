@@ -187,7 +187,15 @@ impl App {
                     );
                 });
             }
-            Dialog::Barrier => barrier::show(ui, &mut self.barrier),
+            Dialog::Barrier => {
+                barrier::show(ui, &mut self.barrier);
+                if let Some(day) = self.barrier.day_number()
+                    && day != self.vault.barrier_day
+                    && let Err(e) = self.vault.set_barrier_day(day)
+                {
+                    self.error(e);
+                }
+            }
             Dialog::Preset(action) => {
                 if let Page::Preset(page) = &mut self.page
                     && page.dialog(ui, *action, &self.vault)
