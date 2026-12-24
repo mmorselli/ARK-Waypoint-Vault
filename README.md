@@ -59,13 +59,14 @@ Click **Restore** and check the source and destination before confirming. Both m
 
 ### Dragontopia Elemental Island barrier calculator
 
-Open the [barrier calculator](docs/screenshots/barrier.png) at the bottom left of **Utility**. Enter the in-game day and time (`HH:MM`) to see whether the barrier is open, when it will next open or close, and how much time remains in-game and in real life. The result updates as you type. No game file is required.
+Open the [barrier calculator](docs/screenshots/barrier.png) at the bottom left of **Utility**. Enter your official Dragontopia server number (default `6585`). The app reads the day from the [official ARK server list](https://cdn2.arkdedicated.com/servers/asa/officialserverlist.json). No game file, account or additional service is required.
 
-Use the arrows beside **In-game day** to go forward or back one day. The app remembers the last valid day even after a restart. The time and server settings are kept for the current session.
+* **Set the clock.** Enter the hour and minute shown in the game or adjust them with the arrows. The clock advances automatically. Hover over the day to see the last ARK reading.
+* **Sync at midnight.** After you open the calculator, Waypoint Vault checks the list once a minute while the app runs, even with the dialog closed. ARK publishes a day number, so the app estimates midnight halfway between two recent, distinct server timestamps that span a day change. It saves the clock separately for each server. A delayed update, restart or outage can affect the estimate. Adjust the time manually whenever needed.
+* **Read the forecast.** The countdown shows real time to the next change. The two rows give the current or upcoming access window in game time and your PC’s local time. Allow a margin for clock error and follow the in-game charge warning.
+* **Work offline.** Clear **Server no.** to stop automatic checks and edit the day, hour and minute yourself. Enter a server number to resume.
 
-The v104.5 defaults use a 3-day cycle, with the barrier open for 1.75 days and an opening at day 4, 12:00. One game day takes 60 real minutes. At day 10, 12:00, for example, the barrier is open and closes on day 12 at 06:00, in 1 hour and 45 real minutes.
-
-Expand **Server settings** to adjust the cycle, open duration, reference opening or real minutes per game day. Use a period or comma for decimals. **Reset defaults** restores the four server values and keeps your day and time.
+Expand **Barrier settings** to adjust the schedule. The default cycle starts at midnight on day 1 and lasts `5 / 1.66` game days. **Open duration (days)** is the full opening period at the end of each cycle. The default is `2.49` game days (`1.5 × 1.66`). With these settings the barrier opens on day 176 at 05:18:01 and closes on day 178 at 17:03:37. The clock assumes 107.1 real minutes per game day, with two thirds spent in daylight (05:15–20:24). Changes to valid settings are saved automatically.
 
 ## Map and list
 
@@ -78,7 +79,7 @@ Expand **Server settings** to adjust the cycle, open duration, reference opening
 
 ## Storage and recovery
 
-* The waypoint collection, graphics presets, remembered path and last barrier calculator day are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
+* The waypoint collection, graphics presets, game file path, manual day, server clocks and barrier settings are stored in `%LOCALAPPDATA%\WaypointVault\waypoints.sqlite3`. Use **Utility → Open data folder** to find them.
 * All backups are kept in `%LOCALAPPDATA%\WaypointVault\Backups` until you remove them. The file prefixes are `Waypoints-` for manual waypoint backups, `GameUserSettings-` for automatic copies and `GameSettings-` for ZIP archives. Leave the UTC timestamp and item count in the filename so the app can list each backup.
 * Automatic INIs and ZIP files contain other game settings. Keep them private. Use waypoint-only backups or exports for sharing.
 * Active-file writes check for external changes, validate the revised document and use a temporary file in the same folder. A failed transfer can leave an extra copy at the destination. Refresh before retrying.

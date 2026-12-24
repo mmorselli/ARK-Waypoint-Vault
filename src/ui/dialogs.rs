@@ -188,11 +188,7 @@ impl App {
                 });
             }
             Dialog::Barrier => {
-                barrier::show(ui, &mut self.barrier);
-                if let Some(day) = self.barrier.day_number()
-                    && day != self.vault.barrier_day
-                    && let Err(e) = self.vault.set_barrier_day(day)
-                {
+                if let Err(e) = self.barrier.show(ui, &mut self.vault) {
                     self.error(e);
                 }
             }
@@ -311,7 +307,11 @@ impl App {
             .frame(frame)
             .backdrop_color(Color32::from_black_alpha(185));
         let result = modal.show(ctx, |ui| {
-            ui.set_width(514.);
+            ui.set_width(if matches!(dialog, Dialog::Barrier) {
+                604.
+            } else {
+                514.
+            });
             ui.spacing_mut().item_spacing = vec2(8., 11.);
             let (title, accept, destructive) = match &dialog {
                 Dialog::Settings => ("Settings", "Done", false),

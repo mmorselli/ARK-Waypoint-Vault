@@ -160,87 +160,146 @@ fn open_barrier(app: &mut App, ctx: &Context) -> Rect {
     ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap())
 }
 
+fn barrier_field(ctx: &Context, label: &str) -> Rect {
+    ctx.read_response(Id::new(("barrier", label))).unwrap().rect
+}
+
+fn enter_field(app: &mut App, ctx: &Context, label: &str, value: &str) {
+    let point = barrier_field(ctx, label).center();
+    click(app, ctx, point.x, point.y);
+    let edit = if value.is_empty() {
+        Event::Key {
+            key: Key::Backspace,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    } else {
+        Event::Text(value.into())
+    };
+    frame(app, ctx, vec![edit]);
+    frame(app, ctx, vec![]);
+}
+
+fn arrow(app: &mut App, ctx: &Context, label: &str, up: bool) {
+    let field = barrier_field(ctx, label);
+    click(
+        app,
+        ctx,
+        field.right() + 22.,
+        field.center().y + if up { -8. } else { 8. },
+    );
+}
+
 #[test]
-fn barrier_day_arrows_and_typed_values_survive_restart() {
+fn barrier_offline_day_and_arrows_survive_restart() {
     let dir = tempfile::tempdir().unwrap();
     let start = || {
         let ctx = Context::default();
         let mut app = App::new(&ctx, Vault::open(dir.path().into()).unwrap());
-        let popup = open_barrier(&mut app, &ctx);
-        (app, ctx, popup)
+        open_barrier(&mut app, &ctx);
+        (app, ctx)
     };
-    let (mut app, ctx, popup) = start();
+    let (mut app, ctx) = start();
+    assert_eq!(app.barrier.server, "6585");
+    assert!(app.barrier.day.is_empty());
+    enter_field(&mut app, &ctx, "Server no.", "");
     assert_eq!(app.barrier.day, "10");
-    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
-    frame(&mut app, &ctx, vec![Event::Text("11".into())]);
-    drop(app);
-
-    let (mut app, ctx, popup) = start();
-    assert_eq!(app.barrier.day, "11");
-    assert!(app.barrier.status().unwrap().open);
-    let x = popup.center().x - 22.;
-    click(&mut app, &ctx, x, popup.top() + 102.);
-    assert_eq!(app.barrier.day, "12");
-    assert!(!app.barrier.status().unwrap().open);
-    click(&mut app, &ctx, x, popup.top() + 119.);
-    assert_eq!(app.barrier.day, "11");
-    click(&mut app, &ctx, x, popup.top() + 102.);
-    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
-    frame(&mut app, &ctx, vec![Event::Text("-1".into())]);
-    assert!(app.barrier.status().is_err());
+    enter_field(&mut app, &ctx, "In-game day", "175");
+    enter_field(&mut app, &ctx, "Hour", "16");
+    enter_field(&mut app, &ctx, "Minute", "50");
+    arrow(&mut app, &ctx, "In-game day", true);
+    assert_eq!(app.barrier.day, "176");
+    arrow(&mut app, &ctx, "In-game day", false);
+    assert_eq!(app.barrier.day, "175");
+    arrow(&mut app, &ctx, "Hour", true);
+    assert_eq!(app.barrier.hour, "17");
+    arrow(&mut app, &ctx, "Hour", false);
+    assert_eq!(app.barrier.hour, "16");
+    arrow(&mut app, &ctx, "Minute", false);
+    assert_eq!(app.barrier.minute, "49");
+    arrow(&mut app, &ctx, "Minute", true);
+    assert_eq!(app.barrier.minute, "50");
+    enter_field(&mut app, &ctx, "In-game day", "-1");
+    assert_eq!(app.vault.barrier_day, 175);
     accept(&mut app, &ctx);
     drop(app);
-
-    let (mut app, ctx, popup) = start();
-    assert_eq!(app.barrier.day, "12");
-    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
-    frame(&mut app, &ctx, vec![Event::Text("0".into())]);
-    click(&mut app, &ctx, x, popup.top() + 119.);
+    let (mut app, ctx) = start();
+    assert_eq!(app.barrier.server, "");
+    assert_eq!(app.barrier.day, "175");
+    enter_field(&mut app, &ctx, "In-game day", "0");
+    arrow(&mut app, &ctx, "In-game day", false);
     assert_eq!(app.barrier.day, "0");
-    assert_eq!(app.barrier.time, "12:00");
 }
 
 #[test]
-fn barrier_updates_in_utility_without_a_game_file() {
+fn barrier_clock_is_scoped_to_the_selected_server() {
+    use crate::barrier::Sample;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, Vault::open(dir.path().into()).unwrap());
+    open_barrier(&mut app, &ctx);
+    let at = chrono::Utc::now().timestamp() as f64;
+    let rate = app.barrier.settings.rate().unwrap();
+    app.barrier.clock.observe(Sample { day: 175, at }, rate);
+    frame(&mut app, &ctx, vec![]);
+    assert_eq!(app.barrier.day, "175");
+    enter_field(&mut app, &ctx, "Hour", "16");
+    enter_field(&mut app, &ctx, "Minute", "50");
+    assert!(app.barrier.clock.time(at + 5., rate).is_some());
+    enter_field(&mut app, &ctx, "Server no.", "6618");
+    assert!(app.barrier.clock.last.is_none());
+    assert!(app.barrier.day.is_empty() && app.barrier.minute.is_empty());
+    drop(app);
+
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, Vault::open(dir.path().into()).unwrap());
+    open_barrier(&mut app, &ctx);
+    assert_eq!(app.barrier.server, "6618");
+    enter_field(&mut app, &ctx, "Server no.", "6585");
+    assert_eq!(app.barrier.day, "175");
+    assert_eq!(app.barrier.hour, "16");
+    assert!(app.barrier.clock.time(at + 5., rate).is_some());
+}
+
+#[test]
+fn barrier_settings_save_only_valid_values_without_a_game_file() {
     let dir = tempfile::tempdir().unwrap();
     let vault = Vault::open(dir.path().into()).unwrap();
     let ctx = Context::default();
     let mut app = App::new(&ctx, vault);
     let popup = open_barrier(&mut app, &ctx);
-    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
-    frame(&mut app, &ctx, vec![Event::Text("12".into())]);
-    click(&mut app, &ctx, popup.right() - 90., popup.top() + 110.);
-    frame(&mut app, &ctx, vec![Event::Text("06:00".into())]);
-    let status = app.barrier.status().unwrap();
-    assert!(!status.open);
-    assert_eq!(status.real_minutes, 75.);
-
-    click(&mut app, &ctx, popup.left() + 95., popup.top() + 154.);
-    // Let the server section expand and the dialog recenter.
+    click(&mut app, &ctx, popup.left() + 95., popup.top() + 364.);
     for _ in 0..15 {
         frame(&mut app, &ctx, vec![]);
     }
     let expanded = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
     assert!(expanded.height() > popup.height(), "{popup:?} {expanded:?}");
     assert!(ctx.screen_rect().contains_rect(expanded));
-    click(
-        &mut app,
-        &ctx,
-        expanded.right() - 90.,
-        expanded.top() + 282.,
-    );
-    frame(&mut app, &ctx, vec![Event::Text("30,5".into())]);
-    assert_eq!(app.barrier.status().unwrap().real_minutes, 38.125);
-    click(
-        &mut app,
-        &ctx,
-        expanded.right() - 70.,
-        expanded.top() + 322.,
-    );
-    assert_eq!(app.barrier.status().unwrap().real_minutes, 75.);
+    for (field, value) in [
+        ("Base interval (days)", "6"),
+        ("Frequency multiplier", "1.5"),
+        ("Open duration (days)", "1.25"),
+        ("Cycle start day", "2"),
+        ("Real min / game day", "98"),
+    ] {
+        enter_field(&mut app, &ctx, field, value);
+    }
+    let saved = app.barrier.settings.clone();
+    assert_eq!(saved.base, "6");
+    assert_eq!(saved.multiplier, "1.5");
+    assert_eq!(saved.open_days, "1.25");
+    assert_eq!(saved.start, "2");
+    assert_eq!(saved.day_minutes, "98");
+    enter_field(&mut app, &ctx, "Frequency multiplier", "0");
+    assert!(!app.barrier.settings.is_valid());
     accept(&mut app, &ctx);
     assert!(app.dialog.is_none() && matches!(app.page, Page::Utility(_)));
     assert!(app.vault.path.is_none() && !app.vault.backups().exists());
+    drop(app);
+    let vault = Vault::open(dir.path().into()).unwrap();
+    assert_eq!(vault.barrier_settings, saved);
 }
 
 #[test]

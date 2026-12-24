@@ -57,7 +57,7 @@ pub struct App {
     vault: Vault,
     tab: Tab,
     page: Page,
-    barrier: crate::barrier::Calculator,
+    barrier: barrier::Calculator,
     regions: Vec<Region>,
     map: usize,
     chart: Chart,
@@ -659,6 +659,9 @@ impl eframe::App for App {
 impl App {
     fn render(&mut self, ctx: &Context) {
         let now = Instant::now();
+        if let Err(e) = self.barrier.poll(ctx, &self.vault) {
+            self.error(e);
+        }
         if ctx.input(|i| i.focused) {
             if now >= self.next_check {
                 self.file_changed = self

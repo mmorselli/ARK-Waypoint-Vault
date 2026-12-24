@@ -1,5 +1,6 @@
 use crate::{
     backup::{self, Backup, Kind},
+    barrier::{Clock, Settings as BarrierSettings, server},
     ini::{Document, GAME_SECTION, MAX_SIZE},
     mark::Mark,
 };
@@ -79,6 +80,8 @@ pub struct Vault {
     pub root: PathBuf,
     pub path: Option<PathBuf>,
     pub barrier_day: u32,
+    pub barrier_server: String,
+    pub barrier_settings: BarrierSettings,
     pub doc: Option<Document>,
     pub load_error: Option<String>,
     library: Vec<Mark>,
@@ -103,12 +106,20 @@ impl Vault {
         let path = setting("ini")?;
         let barrier_day = setting("barrier_day")?
             .and_then(|value| value.parse().ok())
-            .unwrap_or(crate::barrier::DEFAULT_DAY);
+            .unwrap_or(10);
+        let barrier_server = setting("barrier_server")?.unwrap_or_else(|| server::DEFAULT.into());
+        // The old fixed opening day/time has no equivalent in a fractional cycle.
+        let barrier_settings = setting("barrier_schedule")?
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .filter(BarrierSettings::is_valid)
+            .unwrap_or_default();
         let mut vault = Self {
             conn,
             root,
             path: path.filter(|s| !s.trim().is_empty()).map(PathBuf::from),
             barrier_day,
+            barrier_server,
+            barrier_settings,
             doc: None,
             load_error: None,
             library: vec![],
@@ -123,6 +134,49 @@ impl Vault {
             [day],
         )?;
         self.barrier_day = day;
+        Ok(())
+    }
+
+    pub fn set_barrier_settings(&mut self, settings: &BarrierSettings) -> Result<()> {
+        if settings != &self.barrier_settings && settings.is_valid() {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('barrier_schedule', ?1)",
+                [serde_json::to_string(settings)?],
+            )?;
+            self.barrier_settings.clone_from(settings);
+        }
+        Ok(())
+    }
+
+    pub fn select_barrier_server(&mut self, number: &str) -> Result<Clock> {
+        let clock = self
+            .conn
+            .query_row(
+                "SELECT value FROM settings WHERE key=?1",
+                [format!("barrier_clock_{number}")],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        if self.barrier_server != number {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO settings (key, value) VALUES ('barrier_server', ?1)",
+                [number],
+            )?;
+            self.barrier_server = number.into();
+        }
+        Ok(clock)
+    }
+
+    pub fn save_barrier_clock(&self, clock: &Clock) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, ?2)",
+            [
+                format!("barrier_clock_{}", self.barrier_server),
+                serde_json::to_string(clock)?,
+            ],
+        )?;
         Ok(())
     }
 
