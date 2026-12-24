@@ -187,6 +187,7 @@ impl App {
                     );
                 });
             }
+            Dialog::Barrier => barrier::show(ui, &mut self.barrier),
             Dialog::Preset(action) => {
                 if let Page::Preset(page) = &mut self.page
                     && page.dialog(ui, *action, &self.vault)
@@ -306,6 +307,7 @@ impl App {
             ui.spacing_mut().item_spacing = vec2(8., 11.);
             let (title, accept, destructive) = match &dialog {
                 Dialog::Settings => ("Settings", "Done", false),
+                Dialog::Barrier => (barrier::TITLE, "Done", false),
                 Dialog::Details(_) => ("Waypoint details", "Done", false),
                 Dialog::Message(title, _) => (&**title, "OK", false),
                 Dialog::Preset(action) => action.labels(),

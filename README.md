@@ -46,7 +46,7 @@ Before replacing existing files, the app archives the originals in a ZIP under *
 
 **Back up waypoints** saves all valid points from the configured game file, including hidden points, repeated entries and maps outside the current selection. Each click creates a separate waypoint-only INI. The history lists the newest backup first, with local time, source and waypoint count. **F5** refreshes the history and both waypoint lists.
 
-![Utility tab showing waypoint backup history, Merge and Overwrite options, and ZIP archives of game settings](docs/screenshots/utility.png)
+![Utility tab with waypoint backups, game settings archives and the Dragontopia barrier calculator](docs/screenshots/utility.png)
 
 To restore, select a row under **Waypoint backups** and choose a mode.
 
@@ -56,6 +56,14 @@ To restore, select a row under **Waypoint backups** and choose a mode.
 Click **Restore** and check the source and destination before confirming. Both modes preserve other settings, malformed lines and **Collected**. Before a waypoint change to the game file, the app saves a complete copy of the original INI. To undo a waypoint restore, select that **Automatic** entry and use **Overwrite**.
 
 **Create ZIP** saves every INI file directly inside the folder containing the selected game file. It includes uppercase extensions and skips subfolders. Each ZIP appears in the separate **Game settings** history. Use **Open data folder** and open `Backups` to access the archives. **Open game settings folder** opens the directory containing the configured INI.
+
+### Dragontopia Elemental Island barrier calculator
+
+Open the [barrier calculator](docs/screenshots/barrier.png) at the bottom left of **Utility**. Enter the in-game day and time (`HH:MM`) to see whether the barrier is open, when it will next open or close, and how much time remains in-game and in real life. The result updates as you type. No game file is required.
+
+The v104.5 defaults use a 3-day cycle, with the barrier open for 1.75 days and an opening at day 4, 12:00. One game day takes 60 real minutes. At day 10, 12:00, for example, the barrier is open and closes on day 12 at 06:00, in 1 hour and 45 real minutes.
+
+Expand **Server settings** to adjust the cycle, open duration, reference opening or real minutes per game day. Use a period or comma for decimals. **Reset defaults** restores the four server values and keeps your day and time. The calculator remembers your inputs until you exit the app.
 
 ## Map and list
 

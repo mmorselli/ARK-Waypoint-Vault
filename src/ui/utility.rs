@@ -36,12 +36,13 @@ impl App {
 
     pub(super) fn utility_view(&mut self, ui: &mut Ui, r: Rect) {
         let p = ui.painter().clone();
-        let left = rect(r.left(), r.top(), r.width() * 0.55, r.height());
+        let left = rect(r.left(), r.top(), r.width() * 0.55, r.height() - 122.);
         let x = left.right() + 16.;
         let w = r.right() - x;
         let settings = rect(x, r.top(), w, r.height() - 268.);
         let collection = rect(x, r.bottom() - 252., w, 130.);
         let folders = rect(x, r.bottom() - 106., w, 106.);
+        let calculator = rect(left.left(), folders.top(), left.width(), folders.height());
         for area in [left, settings, collection, folders] {
             paint(&p, area, 12, PANEL, LINE);
         }
@@ -98,7 +99,9 @@ impl App {
         let (import, export) = collection_controls(ui, collection, n, selected.is_some());
         let folder = folder_controls(ui, folders, &self.vault);
 
-        if save.clicked() {
+        if barrier::launcher(ui, calculator).clicked() {
+            self.dialog = Some(Dialog::Barrier);
+        } else if save.clicked() {
             match self.vault.backup_waypoints() {
                 Ok(backup) => {
                     utility.waypoints.insert(0, backup);

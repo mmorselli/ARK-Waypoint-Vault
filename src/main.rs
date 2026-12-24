@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod backup;
+mod barrier;
 mod ini;
 mod maps;
 mod mark;

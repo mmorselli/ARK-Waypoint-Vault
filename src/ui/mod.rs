@@ -1,3 +1,4 @@
+mod barrier;
 mod chart;
 mod dialogs;
 mod list;
@@ -38,6 +39,7 @@ enum Sort {
 #[derive(Clone)]
 enum Dialog {
     Settings,
+    Barrier,
     Details(usize),
     Confirm(Action, Vec<usize>),
     Restore(Backup, RestoreMode),
@@ -55,6 +57,7 @@ pub struct App {
     vault: Vault,
     tab: Tab,
     page: Page,
+    barrier: crate::barrier::Calculator,
     regions: Vec<Region>,
     map: usize,
     chart: Chart,
@@ -95,6 +98,7 @@ impl App {
             vault,
             tab: Tab::Current,
             page: Page::Waypoints,
+            barrier: Default::default(),
             regions: vec![],
             map: 0,
             chart: Chart::default(),

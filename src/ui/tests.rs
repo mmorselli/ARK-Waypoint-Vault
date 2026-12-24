@@ -128,7 +128,7 @@ fn first_launch_allows_collection_use_without_a_game_file() {
     assert!(matches!(app.page, Page::Utility(_)));
     click(&mut app, &ctx, 455., 136.);
     click(&mut app, &ctx, 915., 133.);
-    click(&mut app, &ctx, 465., 543.);
+    click(&mut app, &ctx, 465., 421.);
     assert!(app.dialog.is_none() && !app.vault.backups().exists());
 
     let backup = dir.path().join("archive.txt");
@@ -149,6 +149,54 @@ fn first_launch_allows_collection_use_without_a_game_file() {
     assert!(app.vault.path.is_none());
     click(&mut app, &ctx, 400., 621.);
     assert!(matches!(app.dialog, Some(Dialog::Settings)));
+}
+
+#[test]
+fn barrier_updates_in_utility_without_a_game_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Vault::open(dir.path().into()).unwrap();
+    let ctx = Context::default();
+    let mut app = App::new(&ctx, vault);
+    frame(&mut app, &ctx, vec![]);
+    click(&mut app, &ctx, 650., 42.);
+    click(&mut app, &ctx, 205., 532.);
+    assert!(matches!(app.dialog, Some(Dialog::Barrier)));
+    frame(&mut app, &ctx, vec![]);
+    let popup = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
+    click(&mut app, &ctx, popup.left() + 90., popup.top() + 110.);
+    frame(&mut app, &ctx, vec![Event::Text("12".into())]);
+    click(&mut app, &ctx, popup.right() - 90., popup.top() + 110.);
+    frame(&mut app, &ctx, vec![Event::Text("06:00".into())]);
+    let status = app.barrier.status().unwrap();
+    assert!(!status.open);
+    assert_eq!(status.real_minutes, 75.);
+
+    click(&mut app, &ctx, popup.left() + 95., popup.top() + 154.);
+    // Let the server section expand and the dialog recenter.
+    for _ in 0..15 {
+        frame(&mut app, &ctx, vec![]);
+    }
+    let expanded = ctx.memory(|m| m.area_rect(Id::new("popup")).unwrap());
+    assert!(expanded.height() > popup.height(), "{popup:?} {expanded:?}");
+    assert!(ctx.screen_rect().contains_rect(expanded));
+    click(
+        &mut app,
+        &ctx,
+        expanded.right() - 90.,
+        expanded.top() + 282.,
+    );
+    frame(&mut app, &ctx, vec![Event::Text("30,5".into())]);
+    assert_eq!(app.barrier.status().unwrap().real_minutes, 38.125);
+    click(
+        &mut app,
+        &ctx,
+        expanded.right() - 70.,
+        expanded.top() + 322.,
+    );
+    assert_eq!(app.barrier.status().unwrap().real_minutes, 75.);
+    accept(&mut app, &ctx);
+    assert!(app.dialog.is_none() && matches!(app.page, Page::Utility(_)));
+    assert!(app.vault.path.is_none() && !app.vault.backups().exists());
 }
 
 #[test]
@@ -177,14 +225,14 @@ fn utility_selects_a_previous_backup_and_confirms_before_restoring() {
     click(&mut app, &ctx, 455., 136.);
     click(&mut app, &ctx, 162., 261.);
     app.reload();
-    click(&mut app, &ctx, 465., 543.);
+    click(&mut app, &ctx, 465., 421.);
     assert!(
         matches!(&app.dialog, Some(Dialog::Restore(b, RestoreMode::Merge)) if b.path == history[1].path)
     );
     click(&mut app, &ctx, 80., 120.);
     assert!(app.dialog.is_none());
-    click(&mut app, &ctx, 213., 543.);
-    click(&mut app, &ctx, 465., 543.);
+    click(&mut app, &ctx, 213., 421.);
+    click(&mut app, &ctx, 465., 421.);
     assert!(
         matches!(&app.dialog, Some(Dialog::Restore(b, RestoreMode::Overwrite)) if b.path == history[1].path)
     );
